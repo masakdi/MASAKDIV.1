@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkBasketPhotoUpload, checkOrderRules, type OrderRuleInput, type PhotoUploadInput } from "./orderRules";
+import {
+  checkBasketPhotoUpload,
+  checkOrderRules,
+  clientSubmitBlocker,
+  type OrderRuleInput,
+  type PhotoUploadInput,
+} from "./orderRules";
+import { publicBucketPrefix } from "./buckets";
 import type { Shop } from "./shops";
 import type { BasePriceRow, Basket } from "./pricing";
 
@@ -136,4 +143,28 @@ test("ส่งรูป: นอกช่วงเวลา (ก่อน 00:00 
     status: 400,
     error: "photo_window_closed",
   });
+});
+
+test("ส่งรูป: URL ที่ใช้ .. ย้อนออกนอก bucket ตะกร้า → ปฏิเสธ", () => {
+  assert.deepEqual(pick(photo({ photoUrl: PREFIX + "../uploads-slips/x.jpg" })), {
+    status: 400,
+    error: "invalid_photo_url",
+  });
+});
+
+test("publicBucketPrefix: ใช้ได้ทั้ง URL ที่มีและไม่มี / ท้าย", () => {
+  const want = "https://x.supabase.co/storage/v1/object/public/uploads-baskets/";
+  assert.equal(publicBucketPrefix("https://x.supabase.co", "uploads-baskets"), want);
+  assert.equal(publicBucketPrefix("https://x.supabase.co/", "uploads-baskets"), want);
+});
+
+/* ===== ปุ่ม "สั่งเลย" ใช้กติกาเดียวกับ server (กันโอนเงินแล้วโดนปฏิเสธ) ===== */
+test("clientSubmitBlocker: draft ที่ restore มากับวันที่ไม่ใช่รอบ → กดสั่งไม่ได้", () => {
+  const e = clientSubmitBlocker({ ...base, orderType: "booking", scheduledDate: "2026-12-08", hasSlip: true });
+  assert.equal(e?.error, "invalid_scheduled_date");
+});
+
+test("clientSubmitBlocker: ยังไม่แนบสลิป → missing_slip, ครบแล้ว → null", () => {
+  assert.equal(clientSubmitBlocker({ ...base, hasSlip: false })?.error, "missing_slip");
+  assert.equal(clientSubmitBlocker({ ...base, hasSlip: true }), null);
 });

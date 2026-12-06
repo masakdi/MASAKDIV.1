@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isBasketOffered, offeredServices, pruneBaskets, type BasePriceRow, type Basket } from "./pricing";
+import { isBasketOffered, offeredServices, pruneBaskets, sizeOpenBlocker, type BasePriceRow, type Basket } from "./pricing";
 
 const rows = [
   { size: "S", svc: "wash_only", price_ex_delivery: 60 },
@@ -27,4 +27,9 @@ test("isBasketOffered", () => {
   assert.equal(isBasketOffered(b("M", "dry_only"), off), false);
   assert.equal(isBasketOffered(b("S", "dry_only"), off), true);
   assert.equal(isBasketOffered(b("", ""), off), false);
+});
+
+test("sizeOpenBlocker: เปิดขนาดที่ยังมีราคา 0 ไม่ได้ (กันลูกค้าสั่งฟรี)", () => {
+  assert.match(sizeOpenBlocker([{ price_ex_delivery: 0 }, { price_ex_delivery: 60 }]) ?? "", /ราคา/);
+  assert.equal(sizeOpenBlocker([{ price_ex_delivery: 50 }, { price_ex_delivery: 60 }]), null);
 });

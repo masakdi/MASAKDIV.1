@@ -64,6 +64,17 @@ export type PhotoUploadInput = {
   now: Date;
 };
 
+/* URL ต้องอยู่ใต้ prefix จริงหลัง normalize (new URL ตัด ../ ออกแล้ว กันย้อนไป bucket อื่น) */
+const isUnderPrefix = (url: string, prefix: string) => {
+  if (!prefix) return false;
+  try {
+    const u = new URL(url);
+    return `${u.origin}${u.pathname}`.startsWith(prefix);
+  } catch {
+    return false;
+  }
+};
+
 export function checkBasketPhotoUpload(i: PhotoUploadInput): RuleError | null {
   const { order } = i;
   if (!order) return fail(404, "not_found", "ไม่พบออเดอร์");
@@ -72,7 +83,7 @@ export function checkBasketPhotoUpload(i: PhotoUploadInput): RuleError | null {
     return fail(400, "not_round_order", "ออเดอร์นี้ไม่ใช่ออเดอร์จองรอบ");
   if (!["pending", "accepted"].includes(order.status))
     return fail(400, "invalid_status", "ออเดอร์นี้เริ่มดำเนินการแล้ว ส่งรูปไม่ได้");
-  if (!i.allowedPrefix || !i.photoUrl.startsWith(i.allowedPrefix))
+  if (!isUnderPrefix(i.photoUrl, i.allowedPrefix))
     return fail(400, "invalid_photo_url", "รูปไม่ถูกต้อง กรุณาอัปโหลดใหม่");
   if (!i.shop) return fail(400, "invalid_shop", "ไม่พบข้อมูลร้าน");
 
@@ -84,4 +95,10 @@ export function checkBasketPhotoUpload(i: PhotoUploadInput): RuleError | null {
       `ส่งรูปตะกร้าได้ตั้งแต่ 00:00 ถึง ${thaiTime(w.closesAt)} น. ของวันรับผ้า`,
     );
   return null;
+}
+
+/* ===== ปุ่ม "สั่งเลย" ฝั่งลูกค้า: ใช้กติกาเดียวกับ server + ต้องมีสลิป =====
+   กัน draft ที่ restore มาข้ามขั้น (วันหลุดรอบ / ตะกร้าขนาดที่ร้านไม่รับ) ไปโอนเงินแล้วค่อยโดนปฏิเสธ */
+export function clientSubmitBlocker(i: OrderRuleInput & { hasSlip: boolean }): RuleError | null {
+  return checkOrderRules(i) ?? (i.hasSlip ? null : fail(400, "missing_slip", "กรุณาแนบสลิปโอนเงิน"));
 }

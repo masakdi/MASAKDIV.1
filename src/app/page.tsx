@@ -15,6 +15,7 @@ import {
   bookableDates,
   photoWindow,
   pickRestorableShop,
+  restoreStep,
   thaiLongDate,
   thaiTime,
   type ShopWithStatus,
@@ -65,6 +66,7 @@ import {
   type DeliveryMode,
   type SupplyRow,
 } from "./lib/pricing";
+import { clientSubmitBlocker } from "./lib/orderRules";
 
 /* ===== Constants ===== */
 const BAD_WORDS = [/ควย/i, /เหี้ย/i, /สัส/i, /fuck/i, /shit/i];
@@ -249,8 +251,32 @@ export default function HomePage() {
   const lockedCls = formLocked ? LOCKED : "";
   const pickupLabel = shop ? String(shop.pickup_time).slice(0, 5) : "";
   // จองรอบ: แนบแค่สลิป รูปตะกร้าส่งทีหลังในวันรับผ้า
-  const canSubmit =
-    itemCount > 0 && !!slip && (orderType === "booking" || !!basketPhoto) && shopOpen;
+  // ปุ่ม "สั่งเลย" ใช้กติกาเดียวกับ server (ร้าน/เวลา/วันรอบ/ขนาดที่รับ/รูป/สลิป)
+  // กัน draft ที่ restore มาข้ามขั้น แล้วลูกค้าโอนเงินก่อนค่อยโดนปฏิเสธ
+  const submitBlocker = useMemo(
+    () =>
+      clientSubmitBlocker({
+        shop,
+        orderType,
+        scheduledDate: orderType === "booking" ? scheduledDate : null,
+        activeDays: bookingConfigs.map((c) => c.day_of_week),
+        membershipTier,
+        isBedding,
+        hasBedding,
+        baskets,
+        basePrices: basePrices ?? [],
+        basketPhotoUrl: basketPhoto ? "pending-upload" : null, // จองรอบไม่ต้องมี (ส่งทีหลัง)
+        now: new Date(clock),
+        hasSlip: !!slip,
+      }),
+    [shop, orderType, scheduledDate, bookingConfigs, membershipTier, isBedding, hasBedding, baskets, basePrices, basketPhoto, clock, slip],
+  );
+  const canSubmit = itemCount > 0 && !submitBlocker;
+  // เหตุผลที่กดสั่งไม่ได้ (ยกเว้นสลิป/รูปที่เห็นชัดจากช่องอัปโหลดอยู่แล้ว)
+  const submitHint =
+    submitBlocker && !["missing_slip", "missing_basket_photo"].includes(submitBlocker.error)
+      ? submitBlocker.message
+      : null;
 
   // อัปเดตสถานะเปิด-ปิดทุก 30 วินาที กรณีเปิดหน้าค้างไว้จนเลยเวลา
   useEffect(() => {
@@ -407,7 +433,8 @@ export default function HomePage() {
               restoringShopRef.current = true;
               setShopId(restoredShop);
             }
-            if (d.currentStep) setCurrentStep(d.currentStep);
+            // ไม่มีร้านที่ใช้ได้ (draft ก่อนมีหลายร้าน / ร้านปิดไปแล้ว) → เริ่มขั้นที่ 1 ให้เลือกเขตใหม่
+            setCurrentStep(restoreStep(d.currentStep, restoredShop));
             if (d.nickname) setNickname(d.nickname);
             if (d.phone) setPhone(d.phone);
             if (d.address) setAddress(d.address);
@@ -502,6 +529,11 @@ export default function HomePage() {
     bedding,
     shopId,
   ]);
+
+  // กันหน้าว่าง: ขั้น 2-3 ต้องมีร้านเสมอ (ราคาโหลดตามร้าน)
+  useEffect(() => {
+    if (currentStep > 1 && !shopId) setCurrentStep(1);
+  }, [currentStep, shopId]);
 
   // เลือก/สลับร้าน → โหลดราคาของร้านนั้น และล้างวันจองเดิม (ยกเว้นตอน restore draft)
   useEffect(() => {
@@ -2097,6 +2129,12 @@ export default function HomePage() {
                     </div>
                   </div>
 
+
+                  {submitHint && (
+                    <p className="-mt-2 rounded-xl bg-rose-50 px-4 py-3 text-xs font-medium text-rose-600">
+                      {submitHint}
+                    </p>
+                  )}
 
                   {/* Final Confirm Button Area */}
                   <div className="fixed left-0 right-0 bottom-[80px] bg-gradient-to-t from-white via-white/80 to-transparent px-4 pt-10 pb-4 z-40">

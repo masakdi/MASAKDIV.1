@@ -6,6 +6,7 @@ import {
   isMissingBasketPhoto,
   photoWindow,
   pickRestorableShop,
+  restoreStep,
   validateShopSettings,
 } from "./shops";
 
@@ -95,4 +96,12 @@ test("isMissingBasketPhoto: ป้ายเตือนออเดอร์ร�
   assert.equal(isMissingBasketPhoto({ ...o, addons: { basket_photo_url: "https://x/a.jpg" } }, today), false);
   assert.equal(isMissingBasketPhoto({ ...o, status: "cancelled" }, today), false);
   assert.equal(isMissingBasketPhoto({ ...o, order_type: "normal" }, today), false);
+});
+
+test("restoreStep: draft ที่ไม่มีร้านใช้ได้ ต้องกลับไปขั้นที่ 1 (กันหน้าว่าง)", () => {
+  assert.equal(restoreStep(3, ""), 1);
+  assert.equal(restoreStep(2, ""), 1);
+  assert.equal(restoreStep(3, "sut"), 3);
+  assert.equal(restoreStep(undefined, "sut"), 1);
+  assert.equal(restoreStep(9, "sut"), 1);
 });

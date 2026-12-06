@@ -130,3 +130,7 @@ export function isMissingBasketPhoto(
     !o.addons?.basket_photo_url
   );
 }
+
+/* ขั้นตอนที่จะกลับไปตอน restore draft: ไม่มีร้านที่ใช้ได้ → เริ่มขั้นที่ 1 เสมอ (ราคาโหลดตามร้าน ถ้าไม่มีร้านขั้น 2-3 จะว่างเปล่า) */
+export const restoreStep = (draftStep: unknown, restoredShop: string): number =>
+  restoredShop && [1, 2, 3].includes(Number(draftStep)) ? Number(draftStep) : 1;

@@ -5,6 +5,7 @@ import { supa } from "@/app/lib/supabaseClient";
 import { beddingSupplies, describeBedding, isBeddingOrder } from "@/app/lib/bedding";
 import ShopSettingsEditor from "@/app/components/ShopSettingsEditor";
 import { bangkokToday, isMissingBasketPhoto, type Shop } from "@/app/lib/shops";
+import { sizeOpenBlocker } from "@/app/lib/pricing";
 import {
   Clipboard, Check, X, Phone, MapPin, User, ArrowLeft,
   DollarSign, Package, RefreshCw, ChevronDown, Search,
@@ -2086,7 +2087,12 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                            <div className="px-6 py-4 flex items-center justify-between border-b border-slate-50">
                               <span className="text-2xl font-black text-slate-900 tracking-tighter">Size {sz}</span>
                               <button
-                                onClick={() => setRowsActive("basePrice", items, !sizeOn)}
+                                onClick={() => {
+                                  // เปิดขนาดที่ยังมีราคา 0 ไม่ได้ (แถวที่เพิ่งเพิ่ม) — กันลูกค้าสั่งฟรี
+                                  const block = !sizeOn ? sizeOpenBlocker(items) : null;
+                                  if (block) { Swal.fire("ยังเปิดไม่ได้", block, "warning"); return; }
+                                  setRowsActive("basePrice", items, !sizeOn);
+                                }}
                                 className={`px-3 h-8 rounded-xl text-[11px] font-bold transition-all ${sizeOn ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-600"}`}
                               >
                                 {sizeOn ? "เปิดรับขนาดนี้" : "ปิดรับขนาดนี้"}

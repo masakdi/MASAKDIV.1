@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { checkBasketPhotoUpload } from "@/app/lib/orderRules";
 import { loadShop } from "@/app/lib/shopsServer";
 import { sendDiscordNotification } from "@/app/lib/discord";
+import { BUCKET_BASKETS, publicBucketPrefix } from "@/app/lib/buckets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +29,8 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     const shop = order ? await loadShop(order.shop_id || "sut") : null;
-    const allowedPrefix = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/${process.env.NEXT_PUBLIC_BUCKET_BASKETS}/`;
+    // bucket เดียวกับที่หน้าเว็บอัปโหลด (lib/buckets.ts) ไม่พึ่ง env ที่อาจไม่ได้ตั้งบน production
+    const allowedPrefix = publicBucketPrefix(process.env.NEXT_PUBLIC_SUPABASE_URL || "", BUCKET_BASKETS);
 
     const err = checkBasketPhotoUpload({
       order,

@@ -246,3 +246,7 @@ export const pruneBaskets = (baskets: Basket[], offered: OfferedServices): Baske
     if (b.size && b.service && !offered[b.size]!.includes(b.service)) return { ...b, service: "" };
     return b;
   });
+
+/* แอดมินเปิดรับขนาดได้เมื่อทุกแถวราคามากกว่า 0 (แถวที่เพิ่งเพิ่มมีราคา 0 — กันลูกค้าสั่งฟรี) */
+export const sizeOpenBlocker = (rows: { price_ex_delivery: number | string }[]): string | null =>
+  rows.some((r) => !(Number(r.price_ex_delivery) > 0)) ? "ตั้งราคาซัก/อบของขนาดนี้ให้มากกว่า 0 ก่อนเปิดรับ" : null;
