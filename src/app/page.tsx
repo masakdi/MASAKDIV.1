@@ -11,7 +11,7 @@ import {
 import BottomNav from "./components/BottomNav";
 import Swal from "sweetalert2";
 import { closedMessage, getShopStatus } from "./lib/shopHours";
-import { pickRestorableShop, type ShopWithStatus } from "./lib/shops";
+import { bookableDates, photoWindow, pickRestorableShop, type ShopWithStatus } from "./lib/shops";
 import BeddingForm from "./components/BeddingForm";
 import {
   EMPTY_BEDDING,
@@ -96,6 +96,20 @@ const money = (n: number) =>
     currency: "THB",
     maximumFractionDigits: 0,
   });
+
+/* "YYYY-MM-DD" → "วันจันทร์ที่ 7 ธันวาคม 2569" (ไม่ขึ้นกับ timezone เครื่อง) */
+const thaiLongDate = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("th-TH", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+/* Date → "HH:MM" เวลาไทย */
+const thaiTime = (d: Date) =>
+  d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Bangkok" });
 
 const requestCamera = async (): Promise<boolean> => {
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -194,26 +208,31 @@ export default function HomePage() {
   }>({});
   const [openRows, setOpenRows] = useState<Record<number, boolean>>({});
 
+  // รอบที่จองได้ (เวลาไทย, พรุ่งนี้ถึงอีก 14 วัน) — Gold สั่งนอกรอบได้ทุกวัน
+  const isGold = membershipTier === "gold";
   const bookingDays = useMemo(() => {
     if (!mounted) return [];
-    // นับวันตามเวลาไทยเสมอ (เดิมใช้ toISOString ซึ่งเป็น UTC ทำให้ช่วง 00:00-07:00 วันแรกกลายเป็นวันนี้)
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
-    const base = Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1, +today.slice(8, 10));
-    return Array.from({ length: 14 }).map((_, i) => {
-      const d = new Date(base + (i + 1) * 86_400_000);
+    return bookableDates(
+      bookingConfigs.map((c) => c.day_of_week),
+      isGold,
+      new Date(clock),
+    ).map(({ iso, dayOfWeek }) => {
+      const d = new Date(`${iso}T00:00:00Z`);
       return {
-        iso: d.toISOString().split("T")[0],
+        iso,
+        dayOfWeek,
         dayName: d.toLocaleDateString("th-TH", { weekday: "short", timeZone: "UTC" }),
         dayNum: d.getUTCDate(),
-        dayOfWeek: d.getUTCDay(),
       };
     });
-  }, [mounted]);
+  }, [mounted, bookingConfigs, isGold, clock]);
+  // วันที่เลือกไว้อาจหลุดรอบไปแล้ว (เลยเที่ยงคืน / draft เก่า) → ต้องเลือกใหม่
+  const scheduledOk = bookingDays.some((d) => d.iso === scheduledDate);
 
   const canGoToStep2 = !!(
     shopId &&
     address.trim() &&
-    (orderType === "normal" || scheduledDate)
+    (orderType === "normal" || scheduledOk)
   );
   const isBedding = serviceCategory === "bedding";
   // จำนวน "ตะกร้า" สำหรับคิดค่าส่ง: เครื่องนอนนับ 1 รายการ = 1 ตะกร้า
@@ -228,14 +247,17 @@ export default function HomePage() {
   // ขนาด/บริการที่ร้านนี้รับ (ดูจากแถวราคาที่ active)
   const offered = useMemo(() => offeredServices(basePrices ?? []), [basePrices]);
   const hasBedding = !!beddingPrices && Object.keys(beddingPrices).length > 0;
-  // นอกเวลาปิดเฉพาะสั่งด่วน จองล่วงหน้าสั่งได้ตลอด
-  const shopOpen = orderType === "booking" || (shopStatus?.isOpen ?? true);
-  // ปิดรับสั่งด่วนอยู่ → ล็อกฟอร์มตั้งแต่ขั้นแรก ไม่ให้ลูกค้ากรอกจนถึงหน้าชำระเงินแล้วเพิ่งรู้
-  const quickClosed = !shopOpen;
+  // นอกเวลาทำการของร้าน ปิดทั้งสั่งด่วนและจองรอบ
+  const shopOpen = shopStatus?.isOpen ?? true;
+  // ร้านปิดอยู่ → ล็อกฟอร์มตั้งแต่ขั้นแรก ไม่ให้ลูกค้ากรอกจนถึงหน้าชำระเงินแล้วเพิ่งรู้
+  const shopClosed = !shopOpen;
   const LOCKED = "opacity-40 pointer-events-none select-none";
-  const formLocked = quickClosed || !shopId;
+  const formLocked = shopClosed || !shopId;
   const lockedCls = formLocked ? LOCKED : "";
-  const canSubmit = itemCount > 0 && !!slip && !!basketPhoto && shopOpen;
+  const pickupLabel = shop ? String(shop.pickup_time).slice(0, 5) : "";
+  // จองรอบ: แนบแค่สลิป รูปตะกร้าส่งทีหลังในวันรับผ้า
+  const canSubmit =
+    itemCount > 0 && !!slip && (orderType === "booking" || !!basketPhoto) && shopOpen;
 
   // อัปเดตสถานะเปิด-ปิดทุก 30 วินาที กรณีเปิดหน้าค้างไว้จนเลยเวลา
   useEffect(() => {
@@ -649,15 +671,17 @@ export default function HomePage() {
           setCurrentStep(1);
           return;
         }
-        if (orderType !== "booking" && !cur.status.isOpen) {
+        if (!cur.status.isOpen) {
           await Swal.fire("ปิดรับออเดอร์", closedMessage(cur.status, cur.name), "warning");
           return;
         }
       }
 
+      // จองรอบ: ไม่อัปโหลดรูปตะกร้าตอนสั่ง (ลูกค้าส่งทีหลังในหน้าประวัติออเดอร์)
+      const needBasketPhoto = orderType !== "booking";
       const [slipUrl, basketUrl] = await Promise.all([
         uploadToBucket(BUCKET_SLIPS, slip!),
-        uploadToBucket(BUCKET_BASKETS, basketPhoto!),
+        needBasketPhoto ? uploadToBucket(BUCKET_BASKETS, basketPhoto!) : Promise.resolve(null),
       ]);
       const uid = sessionStorage.getItem("user_id");
       const totals = step3Summary!;
@@ -783,30 +807,16 @@ export default function HomePage() {
         </header>
 
         <main className="flex-1 px-5 py-6 pb-40">
-          {/* แสดงเฉพาะตอนสั่งด่วน — จองล่วงหน้าสั่งได้ตลอดจึงไม่ต้องเตือน */}
-          {shopStatus && !shopStatus.isOpen && orderType !== "booking" && (
+          {/* นอกเวลาทำการของร้านที่เลือก ปิดทั้งสั่งด่วนและจองรอบ */}
+          {shop && shopStatus && !shopStatus.isOpen && (
             <div className="mb-5 rounded-2xl border border-blue-100 bg-blue-50/70 px-4 py-3">
               <p className="flex items-center gap-1.5 text-sm font-bold text-[color:var(--tint)]">
                 <CalendarClock className="h-4 w-4" />
-                ขณะนี้ปิดรับออเดอร์สั่งด่วน
+                ขณะนี้ร้าน {shop.name} ปิดรับออเดอร์
               </p>
               <p className="mt-0.5 text-xs text-slate-600">
                 เปิดรับออเดอร์เวลา {shopStatus.openLabel} - {shopStatus.lastOrderLabel} น.
-                (ร้านปิด {shopStatus.closeLabel} น.)
               </p>
-              <p className="mt-2 text-xs font-semibold text-slate-700">
-                ระบบจองล่วงหน้ายังจองได้ตามปกติ
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setOrderType("booking");
-                  setCurrentStep(1);
-                }}
-                className="mt-2 h-9 rounded-xl bg-[color:var(--tint)] px-4 text-xs font-bold text-white shadow-sm active:scale-95"
-              >
-                เปลี่ยนเป็นจองล่วงหน้า
-              </button>
             </div>
           )}
           {currentStep === 1 && (
@@ -913,11 +923,8 @@ export default function HomePage() {
                 </div>
               </fieldset>
 
-              {/* Booking System Integration */}
-              <fieldset
-                disabled={!shopId}
-                className={`pt-2 border-t border-slate-100/60 ${!shopId ? LOCKED : ""}`}
-              >
+              {/* รูปแบบการสั่ง: สั่งด่วน / จองรอบ */}
+              <fieldset disabled={formLocked} className={`pt-2 border-t border-slate-100/60 ${lockedCls}`}>
                 <div className="space-y-3 pt-2">
                   <p className="text-sm font-bold text-slate-700 tracking-tight">รูปแบบการสั่ง</p>
                   <div className="grid grid-cols-2 gap-2">
@@ -933,7 +940,7 @@ export default function HomePage() {
                           : "bg-slate-50 text-slate-500 border border-slate-100"
                       }`}
                     >
-                      สั่งด่วน{shopStatus && !shopStatus.isOpen && <span className="ml-1 text-[11px] font-medium opacity-80">(ปิดอยู่)</span>}
+                      สั่งด่วน
                     </button>
                     <button
                       type="button"
@@ -944,44 +951,43 @@ export default function HomePage() {
                           : "bg-slate-50 text-slate-500 border border-slate-100"
                       }`}
                     >
-                      จองล่วงหน้า
+                      จองรอบ
                     </button>
                   </div>
-                  
+
                   {orderType === "booking" && (
                     <div className="mt-4 animate-in fade-in slide-in-from-top-2">
                       <p className="text-[11px] text-slate-500 mb-2 font-medium">
-                        {membershipTier === "gold" 
-                          ? "✨ สิทธิ์ Gold Rank: คุณสามารถเลือกจองวันไหนก็ได้" 
-                          : "เลือกวันที่ต้องการจอง (เฉพาะวันที่เปิดให้บริการ)"}
+                        {isGold
+                          ? "✨ สิทธิ์ Gold: สั่งนอกรอบได้ เลือกวันไหนก็ได้"
+                          : "เลือกรอบรับผ้า (ต้องจองก่อนวันรับ)"}
                         <br />
                         <span className="text-purple-600 font-bold">* ค่าจัดส่งสำหรับการจองอาจแตกต่างจากราคาปกติ</span>
                       </p>
-                      <div className="flex gap-2 overflow-x-auto pb-2 snap-x">
-                        {bookingDays.map((d) => {
-                          const isAvailable =
-                            membershipTier === "gold" ||
-                            bookingConfigs.some((c) => c.day_of_week === d.dayOfWeek);
-                          return (
+                      {bookingDays.length === 0 ? (
+                        <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-500">
+                          ขณะนี้ยังไม่มีรอบที่เปิดให้จอง
+                        </p>
+                      ) : (
+                        <div className="flex gap-2 overflow-x-auto pb-2 snap-x">
+                          {bookingDays.map((d) => (
                             <button
                               key={d.iso}
                               type="button"
-                              disabled={!isAvailable}
                               onClick={() => setScheduledDate(d.iso)}
-                              className={`flex-shrink-0 w-14 h-16 rounded-2xl flex flex-col items-center justify-center transition-all border snap-start ${
+                              className={`flex-shrink-0 w-16 h-20 rounded-2xl flex flex-col items-center justify-center transition-all border snap-start ${
                                 scheduledDate === d.iso
                                   ? "bg-[color:var(--tint)] border-[color:var(--tint)] text-white shadow-md shadow-blue-100"
-                                  : isAvailable
-                                    ? "bg-white border-slate-200 text-slate-700"
-                                    : "bg-slate-50 border-slate-100 text-slate-300 opacity-60"
+                                  : "bg-white border-slate-200 text-slate-700"
                               }`}
                             >
                               <span className="text-[10px] font-bold uppercase">{d.dayName}</span>
-                              <span className="text-lg font-black">{d.dayNum}</span>
+                              <span className="text-lg font-black leading-tight">{d.dayNum}</span>
+                              <span className="text-[10px] font-medium opacity-80">รับ {pickupLabel}</span>
                             </button>
-                          );
-                        })}
-                      </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1093,8 +1099,8 @@ export default function HomePage() {
                   >
                     {!shopId
                       ? "เลือกเขตที่อยู่ก่อน"
-                      : quickClosed
-                        ? "ปิดรับสั่งด่วน · เลือกจองล่วงหน้าได้"
+                      : shopClosed
+                        ? "ร้านปิดรับออเดอร์"
                         : "ถัดไป"}
                   </button>
                 </div>
@@ -1353,17 +1359,17 @@ export default function HomePage() {
 
                     <button
                       type="button"
-                      disabled={quickClosed}
+                      disabled={shopClosed}
                       onClick={() => {
                         if (validateStep2()) setCurrentStep(3);
                       }}
                       className={`h-11 rounded-2xl px-6 text-sm font-bold shadow active:scale-95 ${
-                        quickClosed
+                        shopClosed
                           ? "bg-slate-200 text-slate-400 shadow-none pointer-events-none"
                           : "bg-[color:var(--tint)] text-white"
                       }`}
                     >
-                      {quickClosed ? "ปิดรับสั่งด่วน" : "ไปชำระเงิน"}
+                      {shopClosed ? "ร้านปิดรับออเดอร์" : "ไปชำระเงิน"}
                     </button>
                   </div>
                 </div>
@@ -1462,21 +1468,15 @@ export default function HomePage() {
                             className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${orderType === "booking" ? "bg-purple-100 text-purple-700" : "bg-blue-100 text-blue-700"}`}
                           >
                             {orderType === "booking"
-                              ? "📅 จองล่วงหน้า"
+                              ? "📅 จองรอบ"
                               : "⚡ สั่งด่วน (ปกติ)"}
                           </span>
+                          {shop && (
+                            <p className="text-xs text-zinc-500 font-bold">ร้าน: {shop.name}</p>
+                          )}
                           {orderType === "booking" && scheduledDate && (
                             <p className="text-xs text-zinc-500 font-bold">
-                              วันรับบริการ:{" "}
-                              {new Date(scheduledDate).toLocaleDateString(
-                                "th-TH",
-                                {
-                                  weekday: "long",
-                                  day: "numeric",
-                                  month: "long",
-                                  year: "numeric",
-                                },
-                              )}
+                              รอบรับผ้า: {thaiLongDate(scheduledDate)} · {pickupLabel} น.
                             </p>
                           )}
                         </div>
@@ -1954,7 +1954,7 @@ export default function HomePage() {
                   {/* Evidence Uploads */}
                   <div className="space-y-4">
                     <h3 className="text-sm font-bold text-zinc-800 uppercase tracking-wider px-1">
-                      หลักฐานการชำระเงินและรูปผ้า
+                      {orderType === "booking" ? "หลักฐานการชำระเงิน" : "หลักฐานการชำระเงินและรูปผ้า"}
                     </h3>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
@@ -2022,6 +2022,20 @@ export default function HomePage() {
                         </div>
                       </div>
 
+                      {orderType === "booking" ? (
+                        // จองรอบ: รูปตะกร้าส่งทีหลังในวันรับผ้า
+                        <div className="aspect-square rounded-3xl border border-blue-100 bg-blue-50/70 p-4 flex flex-col justify-center gap-2">
+                          <CalendarClock className="w-7 h-7 text-[color:var(--tint)]" />
+                          <p className="text-[11px] leading-relaxed text-slate-600">
+                            ส่งรูปตะกร้าผ้าได้ที่หน้า <b>&quot;ประวัติออเดอร์&quot;</b> ตั้งแต่ 00:00 ของ
+                            {scheduledDate ? thaiLongDate(scheduledDate) : "วันรับผ้า"} ถึง{" "}
+                            {shop && scheduledDate
+                              ? thaiTime(photoWindow(scheduledDate, shop).closesAt)
+                              : pickupLabel}{" "}
+                            น.
+                          </p>
+                        </div>
+                      ) : (
                       <div className="space-y-2">
                         <label
                           className={`aspect-square rounded-3xl border-2 border-dashed flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden relative group ${basketPhoto ? "border-emerald-500 bg-emerald-50" : "border-zinc-200 bg-white hover:border-[color:var(--tint)]"}`}
@@ -2086,6 +2100,7 @@ export default function HomePage() {
                           </button>
                         </div>
                       </div>
+                      )}
                     </div>
                   </div>
 
