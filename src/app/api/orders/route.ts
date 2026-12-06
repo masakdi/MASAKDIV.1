@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sendDiscordNotification } from "@/app/lib/discord";
-import { closedMessage, getShopStatus } from "@/app/lib/shopHours";
-import { loadShopHours } from "@/app/lib/shopHoursServer";
-import { priceOrderOnServer, validateScheduledDate } from "@/app/lib/pricingServer";
+import { priceOrderOnServer } from "@/app/lib/pricingServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,15 +33,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // ⏰ ตรวจเวลาเปิด-ปิดรับออเดอร์ (ปิดรับก่อนเวลาปิดจริงตาม cutoff_minutes)
-    // จองล่วงหน้าสั่งได้ตลอด เพราะเป็นการจองวันถัดไป
-    const shopStatus = body.order_type === "booking" ? null : getShopStatus(await loadShopHours());
-    if (shopStatus && !shopStatus.isOpen) {
-      return NextResponse.json(
-        { error: "shop_closed", message: closedMessage(shopStatus) },
-        { status: 403 }
-      );
-    }
+    // ⏰ เวลาเปิด-ปิด, วันรอบ และบริการของร้าน ตรวจใน priceOrderOnServer (lib/orderRules.ts)
 
     // ✅ 0. Silent System Check (Auto-Reset Rank/Points before Order)
     const { checkAndResetMembership } = await import("@/app/lib/membershipManager");
@@ -65,14 +55,6 @@ export async function POST(req: Request) {
     }
 
     console.log("✅ ยืนยันผู้ใช้:", body.customer_id);
-
-    // 📅 จองล่วงหน้า: วันต้องเป็นพรุ่งนี้ถึงอีก 14 วัน (กันใช้ "จอง" เลี่ยงเวลาปิดรับ)
-    if (body.order_type === "booking") {
-      const dateError = validateScheduledDate(body.scheduled_date);
-      if (dateError) {
-        return NextResponse.json({ error: "invalid_scheduled_date", message: dateError }, { status: 400 });
-      }
-    }
 
     // 💰 คำนวณราคาใหม่ฝั่ง server ด้วยสูตรเดียวกับหน้าเว็บ (ไม่เชื่อตัวเลขที่ส่งมา)
     const priced = await priceOrderOnServer(supa, body.customer_id, body);
@@ -111,8 +93,9 @@ export async function POST(req: Request) {
       slip_url: body.slip_url ?? null,
       contact_name: body.contact_name?.trim(),
       contact_phone: body.contact_phone?.replace(/\D/g, ""),
-      order_type: body.order_type || 'normal',
-      scheduled_date: body.scheduled_date || null,
+      order_type: body.order_type === "booking" ? "booking" : "normal",
+      scheduled_date: body.order_type === "booking" ? body.scheduled_date : null,
+      shop_id: priced.shop.id,
       wash_price: pricing.summary.wash,
       dry_price: pricing.summary.dry,
     };

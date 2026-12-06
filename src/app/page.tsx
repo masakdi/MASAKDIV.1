@@ -650,7 +650,7 @@ export default function HomePage() {
           return;
         }
         if (orderType !== "booking" && !cur.status.isOpen) {
-          await Swal.fire("ปิดรับออเดอร์", closedMessage(cur.status), "warning");
+          await Swal.fire("ปิดรับออเดอร์", closedMessage(cur.status, cur.name), "warning");
           return;
         }
       }

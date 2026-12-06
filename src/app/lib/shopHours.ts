@@ -64,5 +64,5 @@ export function getShopStatus(hours: ShopHours, now: Date = new Date()): ShopSta
   };
 }
 
-export const closedMessage = (s: ShopStatus) =>
-  `ขณะนี้ปิดรับออเดอร์สั่งด่วน เปิดรับเวลา ${s.openLabel} - ${s.lastOrderLabel} น. (ร้านปิด ${s.closeLabel} น.) แต่ยังจองล่วงหน้าได้ตามปกติ`;
+export const closedMessage = (s: ShopStatus, shopName: string) =>
+  `ขณะนี้ร้าน ${shopName} ปิดรับออเดอร์ เปิดรับเวลา ${s.openLabel} - ${s.lastOrderLabel} น.`;
