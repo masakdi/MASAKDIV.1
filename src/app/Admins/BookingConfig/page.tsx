@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { getBookingConfigs, toggleBookingDay, type BookingConfig } from "@/app/actions/booking";
 import { Calendar, Check, X, ShieldCheck, Clock, Settings2, ArrowLeft } from "lucide-react";
 import Swal from "sweetalert2";
-import ShopHoursEditor from "@/app/components/ShopHoursEditor";
 
 const MASAKDI_BLUE = "#1257FF";
 const BLUE_GRADIENT_FROM = "from-[#1257FF]";
@@ -117,10 +116,6 @@ export default function BookingConfigPage() {
       </header>
 
       <main className="p-4 max-w-2xl mx-auto mt-4">
-        <div className="mb-6">
-          <ShopHoursEditor />
-        </div>
-
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-6 border-b border-slate-100 bg-slate-50/50">
             <h2 className="text-sm font-semibold flex items-center gap-2 text-slate-700">

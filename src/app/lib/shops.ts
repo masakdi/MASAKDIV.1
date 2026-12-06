@@ -78,3 +78,41 @@ export const thaiLongDate = (iso: string) =>
     year: "numeric",
     timeZone: "UTC",
   });
+
+/* ===== ตรวจค่าตั้งร้านจากหน้าแอดมิน ===== */
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const hhmm = (v: unknown) => (typeof v === "string" ? v.slice(0, 5) : ""); // ตัด :SS ของ Postgres
+const intIn = (v: unknown, min: number, max: number) => Number.isInteger(Number(v)) && +v! >= min && +v! <= max;
+
+export type ShopSettings = Omit<Shop, "sort_order">;
+
+export function validateShopSettings(body: unknown): { ok: true; value: ShopSettings } | { ok: false; error: string } {
+  if (!body || typeof body !== "object") return { ok: false, error: "ข้อมูลไม่ถูกต้อง" };
+  const b = body as Record<string, unknown>;
+  const name = typeof b.name === "string" ? b.name.trim() : "";
+  const open_time = hhmm(b.open_time);
+  const close_time = hhmm(b.close_time);
+  const pickup_time = hhmm(b.pickup_time);
+
+  if (typeof b.id !== "string" || !b.id) return { ok: false, error: "ไม่พบรหัสร้าน" };
+  if (!name || name.length > 50) return { ok: false, error: "ชื่อร้านต้องมี 1-50 ตัวอักษร" };
+  if (![open_time, close_time, pickup_time].every((t) => TIME_RE.test(t)))
+    return { ok: false, error: "รูปแบบเวลาไม่ถูกต้อง (HH:MM)" };
+  if (open_time === close_time) return { ok: false, error: "เวลาเปิดและปิดต้องไม่เท่ากัน" };
+  if (!intIn(b.cutoff_minutes, 0, 180)) return { ok: false, error: "ปิดรับก่อนเวลาปิดได้ 0-180 นาที" };
+  if (!intIn(b.photo_cutoff_minutes, 0, 240)) return { ok: false, error: "ปิดรับรูปก่อนเวลารับได้ 0-240 นาที" };
+
+  return {
+    ok: true,
+    value: {
+      id: b.id,
+      name,
+      active: !!b.active,
+      open_time,
+      close_time,
+      cutoff_minutes: Number(b.cutoff_minutes),
+      pickup_time,
+      photo_cutoff_minutes: Number(b.photo_cutoff_minutes),
+    },
+  };
+}

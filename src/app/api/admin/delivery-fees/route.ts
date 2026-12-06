@@ -7,7 +7,9 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const { data, error } = await supaAdmin.from("delivery_fee_schedules").select("*").order("mode");
+  // ค่าส่งแยกตามร้าน (ไม่ส่ง shop_id = มทส.)
+  const shopId = new URL(req.url).searchParams.get("shop_id") || "sut";
+  const { data, error } = await supaAdmin.from("delivery_fee_schedules").select("*").eq("shop_id", shopId).order("mode");
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -24,7 +26,8 @@ export async function PATCH(req: Request) {
 
   const { id, updates } = await req.json();
 
-  const { error } = await supaAdmin.from("delivery_fee_schedules").update(updates).eq("id", id);
+  const { shop_id: _ignored, ...safeUpdates } = updates || {}; // ห้ามย้ายแถวข้ามร้าน
+  const { error } = await supaAdmin.from("delivery_fee_schedules").update(safeUpdates).eq("id", id);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bangkokToday, bookableDates, photoWindow, pickRestorableShop } from "./shops";
+import { bangkokToday, bookableDates, photoWindow, pickRestorableShop, validateShopSettings } from "./shops";
 
 // 2026-12-06 เป็นวันอาทิตย์
 const NOON_SUN = new Date("2026-12-06T05:00:00Z"); // 12:00 อา. 6 ธ.ค. (ไทย)
@@ -53,4 +53,28 @@ test("pickRestorableShop", () => {
   assert.equal(pickRestorableShop("sut", shops), "sut");
   assert.equal(pickRestorableShop("naklang", shops), "");
   assert.equal(pickRestorableShop(undefined, shops), "");
+});
+
+test("validateShopSettings", () => {
+  const ok = {
+    id: "naklang",
+    name: "ต.นากลาง อ.สูงเนิน",
+    active: true,
+    open_time: "10:00",
+    close_time: "15:00:00", // รูปแบบจาก Postgres ก็รับได้
+    cutoff_minutes: 0,
+    pickup_time: "10:00",
+    photo_cutoff_minutes: 30,
+  };
+  const v = validateShopSettings(ok);
+  assert.equal(v.ok, true);
+  if (v.ok) assert.equal(v.value.close_time, "15:00");
+  assert.equal(validateShopSettings({ ...ok, open_time: "25:00" }).ok, false);
+  assert.equal(validateShopSettings({ ...ok, close_time: "10:00" }).ok, false); // เปิด = ปิด
+  assert.equal(validateShopSettings({ ...ok, cutoff_minutes: 181 }).ok, false);
+  assert.equal(validateShopSettings({ ...ok, photo_cutoff_minutes: 241 }).ok, false);
+  assert.equal(validateShopSettings({ ...ok, name: "" }).ok, false);
+  assert.equal(validateShopSettings({ ...ok, name: "ก".repeat(51) }).ok, false);
+  assert.equal(validateShopSettings({ ...ok, pickup_time: "9:00" }).ok, false);
+  assert.equal(validateShopSettings(null).ok, false);
 });
