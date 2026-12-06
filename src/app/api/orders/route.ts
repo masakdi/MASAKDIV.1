@@ -152,7 +152,8 @@ export async function POST(req: Request) {
         .from("orders")
         .select(`
           *,
-          users:customer_id ( membership_tier )
+          users:customer_id ( membership_tier ),
+          shop:shops ( name )
         `)
         .eq("id", data.id)
         .single();
@@ -169,6 +170,7 @@ export async function POST(req: Request) {
           ...fullOrder, 
           total, 
           membership_tier: membershipTier,
+          shop_name: (fullOrder as any).shop?.name || priced.shop.name,
           wash_price: payload.wash_price,
           dry_price: payload.dry_price
         });

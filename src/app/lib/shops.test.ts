@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bangkokToday, bookableDates, photoWindow, pickRestorableShop, validateShopSettings } from "./shops";
+import {
+  bangkokToday,
+  bookableDates,
+  isMissingBasketPhoto,
+  photoWindow,
+  pickRestorableShop,
+  validateShopSettings,
+} from "./shops";
 
 // 2026-12-06 เป็นวันอาทิตย์
 const NOON_SUN = new Date("2026-12-06T05:00:00Z"); // 12:00 อา. 6 ธ.ค. (ไทย)
@@ -77,4 +84,15 @@ test("validateShopSettings", () => {
   assert.equal(validateShopSettings({ ...ok, name: "ก".repeat(51) }).ok, false);
   assert.equal(validateShopSettings({ ...ok, pickup_time: "9:00" }).ok, false);
   assert.equal(validateShopSettings(null).ok, false);
+});
+
+test("isMissingBasketPhoto: ป้ายเตือนออเดอร์รอบที่ถึงวันรับแล้วแต่ยังไม่มีรูป", () => {
+  const today = "2026-12-07";
+  const o = { order_type: "booking", status: "accepted", scheduled_date: "2026-12-07", addons: {} };
+  assert.equal(isMissingBasketPhoto(o, today), true);
+  assert.equal(isMissingBasketPhoto({ ...o, scheduled_date: "2026-12-06" }, today), true);
+  assert.equal(isMissingBasketPhoto({ ...o, scheduled_date: "2026-12-08" }, today), false);
+  assert.equal(isMissingBasketPhoto({ ...o, addons: { basket_photo_url: "https://x/a.jpg" } }, today), false);
+  assert.equal(isMissingBasketPhoto({ ...o, status: "cancelled" }, today), false);
+  assert.equal(isMissingBasketPhoto({ ...o, order_type: "normal" }, today), false);
 });

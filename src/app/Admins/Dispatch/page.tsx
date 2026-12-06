@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { supa } from "@/app/lib/supabaseClient";
 import { beddingSupplies, describeBedding, isBeddingOrder } from "@/app/lib/bedding";
 import ShopSettingsEditor from "@/app/components/ShopSettingsEditor";
-import type { Shop } from "@/app/lib/shops";
+import { bangkokToday, isMissingBasketPhoto, type Shop } from "@/app/lib/shops";
 import {
   Clipboard, Check, X, Phone, MapPin, User, ArrowLeft,
   DollarSign, Package, RefreshCw, ChevronDown, Search,
@@ -40,6 +40,7 @@ type OrderItem = {
   addons?: any;
   order_type?: 'normal' | 'booking' | string | null;
   scheduled_date?: string | null;
+  shop_id?: string | null;
   deleted_at?: string | null;
 };
 
@@ -101,6 +102,7 @@ export default function AdminDispatchPage() {
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [shopFilter, setShopFilter] = useState<string>("all"); // กรองออเดอร์ตามร้าน
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "price">("newest");
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
@@ -185,6 +187,9 @@ export default function AdminDispatchPage() {
     loadServiceConfigs(serviceShopId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authOk, serviceShopId]);
+
+  // ชื่อร้านของออเดอร์ (ออเดอร์เก่าก่อนมีหลายร้าน = มทส.)
+  const shopName = (id?: string | null) => adminShops.find((s) => s.id === (id || "sut"))?.name ?? (id || "sut");
 
   const loadAdminShops = async () => {
     const token = sessionStorage.getItem("admin_token") || "";
@@ -309,7 +314,7 @@ export default function AdminDispatchPage() {
           </div>
           <div><label class="text-xs font-bold block mb-1">Extra per basket</label><input id="swal-extra" class="swal2-input !m-0 !w-full" type="number" value="${item.extra_per_basket}"></div>
           
-          <p class="font-bold text-purple-800 text-sm border-b pb-1 mb-2 mt-4">📅 จองล่วงหน้า (Booking)</p>
+          <p class="font-bold text-purple-800 text-sm border-b pb-1 mb-2 mt-4">📅 จองรอบ (Booking)</p>
           <div class="grid grid-cols-2 gap-4">
             <div><label class="text-xs font-bold block mb-1 text-purple-700">Booking Fee 1</label><input id="swal-bfee1" class="swal2-input !m-0 !w-full border-purple-200" type="number" value="${item.booking_fee_1 || 0}"></div>
             <div><label class="text-xs font-bold block mb-1 text-purple-700">Booking Fee 2</label><input id="swal-bfee2" class="swal2-input !m-0 !w-full border-purple-200" type="number" value="${item.booking_fee_2 || 0}"></div>
@@ -723,7 +728,8 @@ const shareOrder = async (order: OrderItem) => {
   const text = `
 🆕 ออเดอร์ใหม่!
 Order: ${order.order_number || `#${order.id.slice(0, 8)}`}
-ประเภท: ${order.order_type === 'booking' ? `📅 จองล่วงหน้า (${order.scheduled_date ? new Date(order.scheduled_date).toLocaleDateString('th-TH') : '-'})` : '⚡ สั่งด่วน'}
+ร้าน: ${shopName(order.shop_id)}
+ประเภท: ${order.order_type === 'booking' ? `📅 จองรอบ (${order.scheduled_date ? new Date(order.scheduled_date).toLocaleDateString('th-TH') : '-'})` : '⚡ สั่งด่วน'}
 ${deliveryMode}
 
 👤 ข้อมูลลูกค้า
@@ -840,7 +846,8 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
         matchDate = itemDate <= new Date(end.getTime() + 86400000);
       }
 
-      return matchStatus && matchSearch && matchDate;
+      const matchShop = shopFilter === "all" || (o.shop_id || "sut") === shopFilter;
+      return matchStatus && matchSearch && matchDate && matchShop;
     })
     .sort((a, b) => {
       if (sortBy === "newest") return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
@@ -1355,7 +1362,7 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                 {[
                   { value: "all", label: "ทั้งหมด", icon: Package, color: "bg-slate-900" },
                   { value: "today", label: "งานวันนี้", icon: Calendar, color: "bg-rose-500" },
-                  { value: "booking", label: "งานจอง", icon: Bookmark, color: "bg-purple-500" },
+                  { value: "booking", label: "งานรอบ", icon: Bookmark, color: "bg-purple-500" },
                   { value: "pending", label: "รอดำเนินการ", icon: Clock, color: "bg-amber-500" },
                   { value: "accepted", label: "กำลังทำ", icon: RefreshCw, color: "bg-blue-500" },
                   { value: "completed", label: "สำเร็จ", icon: CheckCircle2, color: "bg-emerald-600" },
@@ -1374,6 +1381,23 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                   </button>
                 ))}
               </div>
+
+              {/* Shop Chips — กรองตามร้าน */}
+              {adminShops.length > 1 && (
+                <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
+                  {[{ id: "all", name: "ทุกร้าน" }, ...adminShops].map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => setShopFilter(s.id)}
+                      className={`px-4 py-2 rounded-2xl text-xs font-black transition-all whitespace-nowrap ${
+                        shopFilter === s.id ? "bg-slate-900 text-white shadow" : "bg-white text-slate-500 border border-slate-100"
+                      }`}
+                    >
+                      🏪 {s.name}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="flex items-center justify-between text-[11px] font-black text-slate-400 uppercase tracking-widest px-1">
                 <div className="flex gap-4">
@@ -1512,7 +1536,15 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                             {/* Order Type Badge */}
                             {o.order_type === 'booking' && (
                                 <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-100 text-purple-700 ml-1">
-                                    📅 จอง
+                                    📅 รอบ
+                                </span>
+                            )}
+                            <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-600 ml-1">
+                                🏪 {shopName(o.shop_id)}
+                            </span>
+                            {isMissingBasketPhoto(o, bangkokToday()) && (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500 text-white ml-1">
+                                    ยังไม่ส่งรูปตะกร้า
                                 </span>
                             )}
                             {o.order_type === 'normal' && (
@@ -1529,7 +1561,7 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                           <div className="text-[11px] text-slate-500">{timeAgo}</div>
                           {o.order_type === 'booking' && o.scheduled_date && (
                              <div className="text-[10px] text-purple-600 font-medium">
-                               นัดรับ: {new Date(o.scheduled_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit'})}
+                               รอบรับ: {new Date(o.scheduled_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit'})}
                              </div>
                           )}
                         </div>

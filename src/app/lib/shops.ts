@@ -116,3 +116,17 @@ export function validateShopSettings(body: unknown): { ok: true; value: ShopSett
     },
   };
 }
+
+/* ป้ายแดงหน้าแอดมิน: ออเดอร์จองรอบที่ถึงวันรับ (หรือเลยมาแล้ว) แต่ลูกค้ายังไม่ส่งรูปตะกร้า */
+export function isMissingBasketPhoto(
+  o: { order_type?: string | null; status?: string | null; scheduled_date?: string | null; addons?: any },
+  today: string,
+): boolean {
+  return (
+    o.order_type === "booking" &&
+    ["pending", "accepted"].includes(o.status || "") &&
+    !!o.scheduled_date &&
+    o.scheduled_date <= today &&
+    !o.addons?.basket_photo_url
+  );
+}
