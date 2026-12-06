@@ -10,7 +10,8 @@ import {
 } from "./lib/supabaseClient";
 import BottomNav from "./components/BottomNav";
 import Swal from "sweetalert2";
-import { closedMessage, getShopStatus, type ShopHours } from "./lib/shopHours";
+import { closedMessage, getShopStatus } from "./lib/shopHours";
+import { pickRestorableShop, type ShopWithStatus } from "./lib/shops";
 import BeddingForm from "./components/BeddingForm";
 import {
   EMPTY_BEDDING,
@@ -41,6 +42,7 @@ import {
   X,
   Gift,
   CalendarClock,
+  ChevronDown,
 } from "lucide-react";
 
 /* ===== Types ===== */
@@ -48,6 +50,8 @@ import {
   calculatePerSupply,
   computePricing,
   computeWashDry,
+  offeredServices,
+  pruneBaskets,
   type Basket,
   type BasePriceRow,
   type DeliveryFeeRow,
@@ -174,7 +178,11 @@ export default function HomePage() {
   const [userTier, setUserTier] = useState<string>("verified_user");
 
   const [busy, setBusy] = useState(false);
-  const [shopHours, setShopHours] = useState<ShopHours | null>(null);
+  // ร้านตามเขต — ต้องเลือกก่อนถึงจะกรอกฟอร์มต่อได้
+  const [shops, setShops] = useState<ShopWithStatus[]>([]);
+  const [shopId, setShopId] = useState("");
+  const restoringShopRef = useRef(false); // กันล้างวันจองตอน restore draft ครั้งแรก
+  const pricingReqRef = useRef(0); // กันผลโหลดราคาของร้านก่อนหน้ามาทับ เมื่อสลับร้านเร็ว ๆ
   const [clock, setClock] = useState(() => Date.now());
   const [showTerms, setShowTerms] = useState(false);
   const [showPrivacy, setShowPrivacy] = useState(false);
@@ -203,6 +211,7 @@ export default function HomePage() {
   }, [mounted]);
 
   const canGoToStep2 = !!(
+    shopId &&
     address.trim() &&
     (orderType === "normal" || scheduledDate)
   );
@@ -210,16 +219,22 @@ export default function HomePage() {
   // จำนวน "ตะกร้า" สำหรับคิดค่าส่ง: เครื่องนอนนับ 1 รายการ = 1 ตะกร้า
   const itemCount = isBedding ? bedding.lines.length : baskets.length;
   const canGoToStep3 = itemCount > 0;
-  // ยังโหลดเวลาไม่เสร็จ = ถือว่าเปิด (server ตรวจซ้ำตอนสั่งอยู่แล้ว)
+  const shop = shops.find((s) => s.id === shopId) ?? null;
+  // ยังไม่เลือกร้าน = ยังไม่รู้สถานะ (ฟอร์มล็อกอยู่แล้ว) — server ตรวจซ้ำตอนสั่งเสมอ
   const shopStatus = useMemo(
-    () => (shopHours ? getShopStatus(shopHours, new Date(clock)) : null),
-    [shopHours, clock],
+    () => (shop ? getShopStatus(shop, new Date(clock)) : null),
+    [shop, clock],
   );
+  // ขนาด/บริการที่ร้านนี้รับ (ดูจากแถวราคาที่ active)
+  const offered = useMemo(() => offeredServices(basePrices ?? []), [basePrices]);
+  const hasBedding = !!beddingPrices && Object.keys(beddingPrices).length > 0;
   // นอกเวลาปิดเฉพาะสั่งด่วน จองล่วงหน้าสั่งได้ตลอด
   const shopOpen = orderType === "booking" || (shopStatus?.isOpen ?? true);
   // ปิดรับสั่งด่วนอยู่ → ล็อกฟอร์มตั้งแต่ขั้นแรก ไม่ให้ลูกค้ากรอกจนถึงหน้าชำระเงินแล้วเพิ่งรู้
   const quickClosed = !shopOpen;
-  const lockedCls = quickClosed ? "opacity-40 pointer-events-none select-none" : "";
+  const LOCKED = "opacity-40 pointer-events-none select-none";
+  const formLocked = quickClosed || !shopId;
+  const lockedCls = formLocked ? LOCKED : "";
   const canSubmit = itemCount > 0 && !!slip && !!basketPhoto && shopOpen;
 
   // อัปเดตสถานะเปิด-ปิดทุก 30 วินาที กรณีเปิดหน้าค้างไว้จนเลยเวลา
@@ -356,13 +371,27 @@ export default function HomePage() {
     if (!mounted || !liffReady) return;
     const run = async () => {
       try {
-        await reloadPricing();
+        // โหลดรายชื่อร้านก่อน เพื่อใช้ตรวจร้านที่จำไว้ใน draft
+        let shopList: ShopWithStatus[] = [];
+        try {
+          const r = await fetch("/api/shops", { cache: "no-store" });
+          const d = await r.json();
+          shopList = d.shops || [];
+          setShops(shopList);
+        } catch (e) {
+          console.error("Load shops error", e);
+        }
 
         // Load draft from localStorage
         const draft = localStorage.getItem("order_draft");
         if (draft) {
           try {
             const d = JSON.parse(draft);
+            const restoredShop = pickRestorableShop(d.shopId, shopList);
+            if (restoredShop) {
+              restoringShopRef.current = true;
+              setShopId(restoredShop);
+            }
             if (d.currentStep) setCurrentStep(d.currentStep);
             if (d.nickname) setNickname(d.nickname);
             if (d.phone) setPhone(d.phone);
@@ -407,28 +436,7 @@ export default function HomePage() {
           promises.push(getUserCoupons(uid).then(setAvailableCoupons));
         }
 
-        // Load pricing configurations (Base Prices, Delivery, Supplies, Platform Fee)
-        promises.push(reloadPricing());
-
-        promises.push(
-          fetch("/api/shop-hours", { cache: "no-store" })
-            .then((r) => r.json())
-            .then((d) => {
-              if (d.hours) setShopHours(d.hours);
-            })
-            .catch((e) => console.error("Load shop hours error", e))
-        );
-
-        promises.push(
-          supa
-            .from("booking_configs")
-            .select("day_of_week")
-            .eq("is_active", true)
-            .then((r) => {
-              if (r.data) setBookingConfigs(r.data);
-            })
-        );
-
+        // ราคาและวันรอบโหลดตามร้านที่เลือก (effect [shopId] ด้านล่าง)
         await Promise.all(promises);
       } catch (err) {
         console.error("Error loading initial data:", err);
@@ -457,6 +465,7 @@ export default function HomePage() {
         googleMapLink,
         serviceCategory,
         bedding,
+        shopId,
       };
       localStorage.setItem("order_draft", JSON.stringify(draft));
     }, 1000);
@@ -476,20 +485,44 @@ export default function HomePage() {
     googleMapLink,
     serviceCategory,
     bedding,
+    shopId,
   ]);
 
-  const reloadPricing = async () => {
+  // เลือก/สลับร้าน → โหลดราคาของร้านนั้น และล้างวันจองเดิม (ยกเว้นตอน restore draft)
+  useEffect(() => {
+    if (!shopId) return;
+    reloadPricing(shopId);
+    if (restoringShopRef.current) restoringShopRef.current = false;
+    else setScheduledDate("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shopId]);
+
+  // ร้านใหม่ไม่รับขนาด/บริการที่เลือกไว้ → ล้างช่องนั้นให้เลือกใหม่, ไม่มีเครื่องนอน → กลับไปซักผ้า
+  useEffect(() => {
+    if (basePrices) setBaskets((p) => pruneBaskets(p, offered));
+    if (beddingPrices && !hasBedding) setServiceCategory((c) => (c === "bedding" ? "laundry" : c));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [basePrices, beddingPrices]);
+
+  // โหลดราคา/ค่าส่ง/น้ำยา/เครื่องนอน/วันรอบของร้านที่เลือก (platform fee ใช้ร่วมกันทุกร้าน)
+  const reloadPricing = async (forShop: string) => {
+    const req = ++pricingReqRef.current;
     try {
-      const [bp, df, sp, pf, bd] = await Promise.allSettled([
+      const [bp, df, sp, pf, bd, bc] = await Promise.allSettled([
         supa
           .from("laundry_base_prices")
           .select("size, svc, price_ex_delivery")
-          .eq("active", true),
-        supa.from("delivery_fee_schedules").select("*").eq("active", true),
-        supa.from("laundry_supplies").select("key, size, price").eq("active", true),
+          .eq("active", true)
+          .eq("shop_id", forShop),
+        supa.from("delivery_fee_schedules").select("*").eq("active", true).eq("shop_id", forShop),
+        supa.from("laundry_supplies").select("key, size, price").eq("active", true).eq("shop_id", forShop),
         supa.from("platform_fees").select("amount").eq("fee_type", "standard").single(),
-        supa.from("bedding_prices").select("key, price").eq("active", true),
+        supa.from("bedding_prices").select("key, price").eq("active", true).eq("shop_id", forShop),
+        supa.from("booking_configs").select("day_of_week").eq("is_active", true).eq("shop_id", forShop),
       ]);
+      if (req !== pricingReqRef.current) return; // ลูกค้าสลับร้านไปแล้ว
+      if (bc.status === "fulfilled" && !bc.value.error && bc.value.data)
+        setBookingConfigs(bc.value.data);
       if (bd.status === "fulfilled" && !bd.value.error && bd.value.data)
         setBeddingPrices(toPriceMap(bd.value.data));
       else setBeddingPrices({});
@@ -604,13 +637,20 @@ export default function HomePage() {
     if (!canSubmit) return;
     setBusy(true);
     try {
-      // เช็คเวลาเปิด-ปิดกับเซิร์ฟเวอร์ก่อนอัปโหลดรูป
-      const hoursRes = await fetch("/api/shop-hours", { cache: "no-store" });
-      if (hoursRes.ok) {
-        const h = await hoursRes.json();
-        if (h.hours) setShopHours(h.hours);
-        if (orderType !== "booking" && h.status && !h.status.isOpen) {
-          await Swal.fire("ปิดรับออเดอร์", closedMessage(h.status), "warning");
+      // เช็คร้าน + เวลาเปิด-ปิดกับเซิร์ฟเวอร์ก่อนอัปโหลดรูป
+      const shopsRes = await fetch("/api/shops", { cache: "no-store" });
+      if (shopsRes.ok) {
+        const list: ShopWithStatus[] = (await shopsRes.json()).shops || [];
+        setShops(list);
+        const cur = list.find((s) => s.id === shopId);
+        if (!cur) {
+          await Swal.fire("แจ้งเตือน", "เขตที่เลือกปิดให้บริการชั่วคราว กรุณาเลือกเขตใหม่", "warning");
+          setShopId("");
+          setCurrentStep(1);
+          return;
+        }
+        if (orderType !== "booking" && !cur.status.isOpen) {
+          await Swal.fire("ปิดรับออเดอร์", closedMessage(cur.status), "warning");
           return;
         }
       }
@@ -655,6 +695,7 @@ export default function HomePage() {
           : { baskets, basket_photo_url: basketUrl },
         order_type: orderType,
         scheduled_date: orderType === "booking" ? scheduledDate : null,
+        shop_id: shopId,
       };
       const res = await fetch("/api/orders", {
         method: "POST",
@@ -772,13 +813,44 @@ export default function HomePage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (quickClosed) return;
+                if (formLocked) return;
                 if (validateStep1()) setCurrentStep(2);
               }}
               noValidate
               className="space-y-6"
             >
-              <fieldset disabled={quickClosed} className={`space-y-4 ${lockedCls}`}>
+              {/* เลือกเขต (บังคับ) — ราคา บริการ และเวลาของแต่ละเขตต่างกัน */}
+              <div className="space-y-2">
+                <label htmlFor="shop" className="block text-sm font-bold text-slate-700 tracking-tight">
+                  เลือกเขตที่อยู่ <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    id="shop"
+                    value={shopId}
+                    onChange={(e) => setShopId(e.target.value)}
+                    className={`w-full h-11 appearance-none rounded-xl bg-white pl-4 pr-10 text-[15px] ring-1 focus:outline-none focus:ring-[color:var(--tint)]/40 ${
+                      shopId ? "ring-slate-200/60 text-slate-900" : "ring-[color:var(--tint)]/50 text-slate-400"
+                    }`}
+                  >
+                    <option value="">-- กรุณาเลือก --</option>
+                    {shops.map((s) => (
+                      <option key={s.id} value={s.id} className="text-slate-900">
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                </div>
+                {shop && shopStatus && (
+                  <p className="text-xs text-slate-500">
+                    เปิดรับ {shopStatus.openLabel}–{shopStatus.lastOrderLabel} น. · รอบรับผ้า{" "}
+                    {String(shop.pickup_time).slice(0, 5)} น.
+                  </p>
+                )}
+              </div>
+
+              <fieldset disabled={formLocked} className={`space-y-4 ${lockedCls}`}>
                 <input
                   id="nickname"
                   value={nickname}
@@ -842,7 +914,10 @@ export default function HomePage() {
               </fieldset>
 
               {/* Booking System Integration */}
-              <div className="pt-2 border-t border-slate-100/60">
+              <fieldset
+                disabled={!shopId}
+                className={`pt-2 border-t border-slate-100/60 ${!shopId ? LOCKED : ""}`}
+              >
                 <div className="space-y-3 pt-2">
                   <p className="text-sm font-bold text-slate-700 tracking-tight">รูปแบบการสั่ง</p>
                   <div className="grid grid-cols-2 gap-2">
@@ -910,10 +985,10 @@ export default function HomePage() {
                     </div>
                   )}
                 </div>
-              </div>
+              </fieldset>
 
               {/* Delivery Selection */}
-              <fieldset disabled={quickClosed} className={`space-y-6 ${lockedCls}`}>
+              <fieldset disabled={formLocked} className={`space-y-6 ${lockedCls}`}>
               <div className="pt-2 border-t border-slate-100/60">
                 <div className="space-y-3 pt-2">
                   <p className="text-sm font-bold text-slate-700 tracking-tight">เลือกวิธีรับ–ส่งผ้า</p>
@@ -1009,14 +1084,18 @@ export default function HomePage() {
                 <div className="max-w-md mx-auto">
                   <button
                     type="submit"
-                    disabled={!canGoToStep2 || quickClosed}
+                    disabled={!canGoToStep2 || formLocked}
                     className={`w-full h-11 rounded-full text-sm font-bold shadow-lg transition-all active:scale-95 ${
-                      canGoToStep2 && !quickClosed
+                      canGoToStep2 && !formLocked
                         ? "bg-[color:var(--tint)] text-white shadow-blue-100"
                         : "bg-slate-200 text-slate-400 shadow-none pointer-events-none"
                     }`}
                   >
-                    {quickClosed ? "ปิดรับสั่งด่วน · เลือกจองล่วงหน้าได้" : "ถัดไป"}
+                    {!shopId
+                      ? "เลือกเขตที่อยู่ก่อน"
+                      : quickClosed
+                        ? "ปิดรับสั่งด่วน · เลือกจองล่วงหน้าได้"
+                        : "ถัดไป"}
                   </button>
                 </div>
               </div>
@@ -1025,6 +1104,8 @@ export default function HomePage() {
 
           {currentStep === 2 && (
             <div className="space-y-5 animate-in fade-in slide-in-from-right-4">
+              {/* ร้านที่ไม่มีราคาเครื่องนอน = ไม่เปิดบริการนี้ ซ่อนแท็บไปเลย */}
+              {hasBedding && (
               <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1">
                 {(
                   [
@@ -1046,6 +1127,7 @@ export default function HomePage() {
                   </button>
                 ))}
               </div>
+              )}
               {isBedding && (
                 <p className="-mt-2 text-[11px] text-slate-500">
                   ออเดอร์เครื่องนอนแยกจากออเดอร์ซักผ้า หากต้องการซักผ้าด้วยกรุณาสั่งแยกอีกออเดอร์
@@ -1096,7 +1178,9 @@ export default function HomePage() {
                             { key: "M", label: "M", desc: "35–45 ชิ้น" },
                             { key: "L", label: "L", desc: "45 ขึ้นไป" },
                           ] as const
-                        ).map((opt) => (
+                        )
+                          .filter((opt) => offered[opt.key]) // แสดงเฉพาะขนาดที่ร้านนี้รับ
+                          .map((opt) => (
                           <button
                             key={opt.key}
                             type="button"
@@ -1127,14 +1211,18 @@ export default function HomePage() {
                             { label: "ซัก", value: "wash_only" },
                             { label: "อบ", value: "dry_only" },
                           ] as const
-                        ).map((opt) => (
+                        )
+                          // ยังไม่เลือกขนาด → แสดงทั้ง 3 ปุ่มแบบกดไม่ได้, เลือกแล้ว → เฉพาะบริการที่ร้านรับในขนาดนั้น
+                          .filter((opt) => !b.size || offered[b.size]?.includes(opt.value))
+                          .map((opt) => (
                           <button
                             key={opt.value}
                             type="button"
+                            disabled={!b.size}
                             onClick={() =>
                               updateBasket(b.id, "service", opt.value)
                             }
-                            className={`h-10 rounded-xl text-sm font-medium transition-all ${
+                            className={`h-10 rounded-xl text-sm font-medium transition-all disabled:opacity-40 ${
                               b.service === opt.value
                                 ? "bg-[color:var(--tint)] text-white"
                                 : "bg-slate-100 text-slate-700"
@@ -1152,13 +1240,11 @@ export default function HomePage() {
                       </p>
                       <div className="flex gap-2">
                         {(() => {
-                          const price =
-                            b.size === "S"
-                              ? 10
-                              : b.size === "M" || b.size === "L"
-                                ? 15
-                                : 0;
-                          const priceText = price > 0 ? `+${price}฿` : "";
+                          // ราคาน้ำยาตามร้าน/ขนาด (ตาราง laundry_supplies)
+                          const label = (key: "softener" | "detergent") => {
+                            const p = calculatePerSupply(b.size, true, key, supplies);
+                            return p > 0 ? `+${p}฿` : "";
+                          };
                           return (
                             <>
                               <button
@@ -1174,7 +1260,7 @@ export default function HomePage() {
                               >
                                 {b.softener
                                   ? `ปรับผ้านุ่ม ✓`
-                                  : `ปรับผ้านุ่ม ${priceText}`}
+                                  : `ปรับผ้านุ่ม ${label("softener")}`}
                               </button>
                               <button
                                 type="button"
@@ -1189,7 +1275,7 @@ export default function HomePage() {
                               >
                                 {b.detergent
                                   ? `ผงซักฟอก ✓`
-                                  : `ผงซักฟอก ${priceText}`}
+                                  : `ผงซักฟอก ${label("detergent")}`}
                               </button>
                             </>
                           );
