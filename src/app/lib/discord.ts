@@ -160,6 +160,18 @@ export async function sendDiscordNotification(type: string, data: any) {
         };
         break;
 
+      case "basket_photo":
+        embed = {
+          title: "📸 ลูกค้าส่งรูปตะกร้าแล้ว",
+          color: 0x1257ff,
+          description: `ออเดอร์ **${data.order_number || String(data.id).slice(0, 8)}**`,
+          fields: [{ name: "🏪 ร้าน", value: data.shop_name || "-", inline: true }],
+          image: data.basket_photo_url ? { url: data.basket_photo_url } : undefined,
+          timestamp: new Date().toISOString(),
+          footer: { text: "MASAKDI Admin System" },
+        };
+        break;
+
       default:
         return { error: "Invalid notification type" };
     }

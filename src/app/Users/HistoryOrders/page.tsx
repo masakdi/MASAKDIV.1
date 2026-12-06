@@ -1,9 +1,11 @@
 "use client";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import liff from "@line/liff";
 import { Star } from "lucide-react";
-import { supa } from "@/app/lib/supabaseClient";
+import Swal from "sweetalert2";
+import { supa, BUCKET_BASKETS } from "@/app/lib/supabaseClient";
 import { describeBedding, isBeddingOrder } from "@/app/lib/bedding";
+import { photoWindow, thaiLongDate, thaiTime, type Shop } from "@/app/lib/shops";
 // ถ้าต้องการ toast แนะนำติดตั้ง react-hot-toast (ไม่บังคับ)
 // import { toast } from "react-hot-toast";
 
@@ -29,7 +31,11 @@ type OrderItem = {
   supplies_total?: number | null;
   delivery_fee?: number | null;
   delivery?: { breakdown?: number[] } | any;
-  addons?: { baskets?: Basket[]; service?: string; bedding?: any } | null;
+  addons?: { baskets?: Basket[]; service?: string; bedding?: any; basket_photo_url?: string | null } | null;
+  order_type?: "normal" | "booking" | null;
+  scheduled_date?: string | null;
+  shop_id?: string | null;
+  shop?: Pick<Shop, "name" | "pickup_time" | "photo_cutoff_minutes"> | null;
   note?: string | null;
   review?: Review | null;
 };
@@ -41,6 +47,7 @@ type Review = {
 };
 
 type BasePriceRow = {
+  shop_id?: string;
   size: SizeKey;
   svc: Exclude<ServiceType, "">;
   price_ex_delivery: number;
@@ -153,6 +160,15 @@ export default function HistoryOrders() {
     Record<string, { rating: number; comment: string }>
   >({});
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  // ส่งรูปตะกร้าของออเดอร์จองรอบ (ใช้ input ไฟล์ตัวเดียว จำว่ากำลังส่งให้ออเดอร์ไหน)
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const photoTargetRef = useRef<string | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000); // ช่วงส่งรูปเปิด/ปิดตามเวลา
+    return () => clearInterval(t);
+  }, []);
 
   const toggleRow = (id: string) =>
     setOpenRows((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -166,7 +182,7 @@ export default function HistoryOrders() {
     async function loadBase() {
       const { data, error } = await supa
         .from("laundry_base_prices")
-        .select("size, svc, price_ex_delivery, breakdown")
+        .select("size, svc, price_ex_delivery, breakdown, shop_id")
         .eq("active", true);
       if (!error && data) {
         setBasePrices(data as BasePriceRow[]);
@@ -198,6 +214,53 @@ export default function HistoryOrders() {
   };
 
   /* ===== Cancel order ===== */
+  /* ===== ส่งรูปตะกร้า (ออเดอร์จองรอบ) ===== */
+  const pickBasketPhoto = (orderId: string, useCamera: boolean) => {
+    const el = photoInputRef.current;
+    if (!el) return;
+    photoTargetRef.current = orderId;
+    if (useCamera) el.setAttribute("capture", "environment");
+    else el.removeAttribute("capture");
+    el.value = "";
+    el.click();
+  };
+
+  const uploadBasketPhoto = async (file: File) => {
+    const orderId = photoTargetRef.current;
+    if (!orderId || !userId) return;
+    if (file.size > 5 * 1024 * 1024) {
+      Swal.fire("ขออภัย", "ไฟล์ใหญ่เกินไป (สูงสุด 5MB)", "error");
+      return;
+    }
+    setUploadingId(orderId);
+    try {
+      const ext = file.name.split(".").pop() || "jpg";
+      const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      const { data: up, error: upErr } = await supa.storage.from(BUCKET_BASKETS).upload(path, file);
+      if (upErr) throw upErr;
+      const photoUrl = supa.storage.from(BUCKET_BASKETS).getPublicUrl(up.path).data.publicUrl;
+
+      const res = await fetch("/api/orders/basket-photo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order_id: orderId, user_id: userId, photo_url: photoUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "ส่งรูปไม่สำเร็จ กรุณาลองใหม่");
+
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId ? { ...o, addons: { ...(o.addons || {}), basket_photo_url: data.basket_photo_url } } : o,
+        ),
+      );
+      Swal.fire({ title: "ส่งรูปเรียบร้อย", icon: "success", timer: 1500, showConfirmButton: false });
+    } catch (e: any) {
+      Swal.fire("ผิดพลาด", e.message || "ส่งรูปไม่สำเร็จ กรุณาลองใหม่", "error");
+    } finally {
+      setUploadingId(null);
+    }
+  };
+
   const cancelOrder = async (orderId: string) => {
     const confirmed = window.confirm("ยืนยันยกเลิกออเดอร์นี้?");
     if (!confirmed) return;
@@ -388,6 +451,16 @@ export default function HistoryOrders() {
       </header>
 
       <main className="p-5 pb-20">
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) uploadBasketPhoto(file);
+          }}
+        />
         {orders.length === 0 ? (
           <div className="text-center py-16">
             <h3 className="text-sm font-medium">ยังไม่มีประวัติออเดอร์</h3>
@@ -408,9 +481,13 @@ export default function HistoryOrders() {
               const baskets = (o.addons?.baskets ?? []) as Basket[];
               const isOpen = !!openRows[o.id];
 
+              // ราคาของร้านที่รับออเดอร์นี้ (ออเดอร์เก่าก่อนมีหลายร้าน = มทส.)
+              const shopPrices =
+                basePrices?.filter((p) => (p.shop_id ?? "sut") === (o.shop_id ?? "sut")) ?? null;
+
               const detailed = baskets.map((b, idx) => {
                 const q = Number(b.qty ?? 1);
-                const { wash, dry } = computeWashDry(b, basePrices);
+                const { wash, dry } = computeWashDry(b, shopPrices);
                 const soft = calculatePerSupply(b.size || "", Boolean(b.softener));
                 const det = calculatePerSupply(b.size || "", Boolean(b.detergent));
                 const supplies = soft + det;
@@ -446,6 +523,69 @@ export default function HistoryOrders() {
                       </button>
                     </div>
                   </div>
+
+                  {/* รูปตะกร้าของออเดอร์จองรอบ: ส่งได้ตั้งแต่ 00:00 วันรับ ถึงก่อนเวลารับ */}
+                  {o.order_type === "booking" &&
+                    o.scheduled_date &&
+                    o.shop &&
+                    (o.status === "pending" || o.status === "accepted") &&
+                    (() => {
+                      const w = photoWindow(o.scheduled_date, o.shop, new Date(now));
+                      const url = o.addons?.basket_photo_url;
+                      const busy = uploadingId === o.id;
+                      return (
+                        <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-medium text-slate-700">รูปตะกร้า</span>
+                            <span className="text-[11px] text-slate-500">
+                              รอบรับ {thaiLongDate(o.scheduled_date)} · {String(o.shop.pickup_time).slice(0, 5)} น.
+                            </span>
+                          </div>
+                          {url && (
+                            <img src={url} alt="รูปตะกร้า" className="w-full max-h-56 rounded-lg object-cover" />
+                          )}
+                          {w.state === "before" && (
+                            <p className="text-xs text-slate-600">
+                              ส่งรูปได้ตั้งแต่ 00:00 {thaiLongDate(o.scheduled_date)}
+                            </p>
+                          )}
+                          {w.state === "open" && (
+                            <>
+                              <p className="text-xs text-slate-600">ส่งรูปได้ถึง {thaiTime(w.closesAt)} น.</p>
+                              {url ? (
+                                <button
+                                  onClick={() => pickBasketPhoto(o.id, false)}
+                                  disabled={busy}
+                                  className="w-full h-10 rounded-xl bg-white text-sm font-medium text-blue-600 ring-1 ring-blue-200 disabled:opacity-50"
+                                >
+                                  {busy ? "กำลังส่ง..." : "เปลี่ยนรูป"}
+                                </button>
+                              ) : (
+                                <div className="flex gap-2">
+                                  <button
+                                    onClick={() => pickBasketPhoto(o.id, true)}
+                                    disabled={busy}
+                                    className="flex-1 h-10 rounded-xl bg-blue-500 text-sm font-medium text-white disabled:opacity-50"
+                                  >
+                                    {busy ? "กำลังส่ง..." : "กล้อง"}
+                                  </button>
+                                  <button
+                                    onClick={() => pickBasketPhoto(o.id, false)}
+                                    disabled={busy}
+                                    className="flex-1 h-10 rounded-xl bg-white text-sm font-medium text-blue-600 ring-1 ring-blue-200 disabled:opacity-50"
+                                  >
+                                    แกลเลอรี
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          )}
+                          {w.state === "closed" && !url && (
+                            <p className="text-xs font-medium text-rose-600">หมดเวลาส่งรูป กรุณาติดต่อร้าน</p>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                   {o.status === "completed" && (
                     <div className="mt-3 rounded-xl border border-amber-100 bg-amber-50/50 p-3">

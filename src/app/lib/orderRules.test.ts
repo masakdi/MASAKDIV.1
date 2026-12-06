@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkOrderRules, type OrderRuleInput } from "./orderRules";
+import { checkBasketPhotoUpload, checkOrderRules, type OrderRuleInput, type PhotoUploadInput } from "./orderRules";
 import type { Shop } from "./shops";
 import type { BasePriceRow, Basket } from "./pricing";
 
@@ -88,4 +88,52 @@ test("ตะกร้าขนาดที่ร้านไม่รับ → 
 
 test("สั่งด่วนต้องมีรูปตะกร้า", () => {
   assert.deepEqual(pick(run({ basketPhotoUrl: null })), { status: 400, error: "missing_basket_photo" });
+});
+
+/* ===== ส่งรูปตะกร้าทีหลัง ===== */
+
+const PREFIX = "https://x.supabase.co/storage/v1/object/public/baskets/";
+const IN = new Date("2026-12-07T01:00:00Z"); // 08:00 จ. (ไทย)
+const photoBase: PhotoUploadInput = {
+  order: { customer_id: "u1", order_type: "booking", status: "accepted", scheduled_date: "2026-12-07" },
+  userId: "u1",
+  shop: { pickup_time: "10:00", photo_cutoff_minutes: 30 },
+  photoUrl: PREFIX + "a.jpg",
+  allowedPrefix: PREFIX,
+  now: IN,
+};
+const photo = (over: Partial<PhotoUploadInput>) => checkBasketPhotoUpload({ ...photoBase, ...over });
+
+test("ส่งรูป: ในช่วงเวลาและเป็นเจ้าของออเดอร์ → ผ่าน", () => {
+  assert.equal(photo({}), null);
+});
+
+test("ส่งรูป: ไม่พบออเดอร์ / ออเดอร์คนอื่น", () => {
+  assert.deepEqual(pick(photo({ order: null })), { status: 404, error: "not_found" });
+  assert.deepEqual(pick(photo({ userId: "u2" })), { status: 403, error: "forbidden" });
+});
+
+test("ส่งรูป: ต้องเป็นออเดอร์จองรอบที่ยังไม่เริ่มงาน", () => {
+  assert.deepEqual(pick(photo({ order: { ...photoBase.order!, order_type: "normal" } })), {
+    status: 400,
+    error: "not_round_order",
+  });
+  assert.deepEqual(pick(photo({ order: { ...photoBase.order!, status: "washing" } })), {
+    status: 400,
+    error: "invalid_status",
+  });
+});
+
+test("ส่งรูป: URL ต้องมาจาก bucket ตะกร้าของเรา", () => {
+  assert.deepEqual(pick(photo({ photoUrl: "https://evil.com/a.jpg" })), { status: 400, error: "invalid_photo_url" });
+});
+
+test("ส่งรูป: นอกช่วงเวลา (ก่อน 00:00 วันรับ / ตั้งแต่ 09:30)", () => {
+  const before = photo({ now: new Date("2026-12-06T16:00:00Z") });
+  assert.deepEqual(pick(before), { status: 400, error: "photo_window_closed" });
+  assert.match(before!.message, /09:30/);
+  assert.deepEqual(pick(photo({ now: new Date("2026-12-07T02:30:00Z") })), {
+    status: 400,
+    error: "photo_window_closed",
+  });
 });

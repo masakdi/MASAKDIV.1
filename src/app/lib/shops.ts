@@ -64,3 +64,17 @@ export function pickRestorableShop(draftShopId: unknown, shops: Pick<Shop, "id" 
   if (typeof draftShopId !== "string") return "";
   return shops.some((s) => s.id === draftShopId && s.active) ? draftShopId : "";
 }
+
+/* Date → "HH:MM" เวลาไทย */
+export const thaiTime = (d: Date) =>
+  d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Bangkok" });
+
+/* "YYYY-MM-DD" → "วันจันทร์ที่ 7 ธันวาคม 2569" (ไม่ขึ้นกับ timezone เครื่อง) */
+export const thaiLongDate = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("th-TH", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });

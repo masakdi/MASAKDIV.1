@@ -11,7 +11,14 @@ import {
 import BottomNav from "./components/BottomNav";
 import Swal from "sweetalert2";
 import { closedMessage, getShopStatus } from "./lib/shopHours";
-import { bookableDates, photoWindow, pickRestorableShop, type ShopWithStatus } from "./lib/shops";
+import {
+  bookableDates,
+  photoWindow,
+  pickRestorableShop,
+  thaiLongDate,
+  thaiTime,
+  type ShopWithStatus,
+} from "./lib/shops";
 import BeddingForm from "./components/BeddingForm";
 import {
   EMPTY_BEDDING,
@@ -96,20 +103,6 @@ const money = (n: number) =>
     currency: "THB",
     maximumFractionDigits: 0,
   });
-
-/* "YYYY-MM-DD" → "วันจันทร์ที่ 7 ธันวาคม 2569" (ไม่ขึ้นกับ timezone เครื่อง) */
-const thaiLongDate = (iso: string) =>
-  new Date(`${iso}T00:00:00Z`).toLocaleDateString("th-TH", {
-    weekday: "long",
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-
-/* Date → "HH:MM" เวลาไทย */
-const thaiTime = (d: Date) =>
-  d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Bangkok" });
 
 const requestCamera = async (): Promise<boolean> => {
   if (!navigator.mediaDevices?.getUserMedia) {

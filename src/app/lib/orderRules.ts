@@ -1,7 +1,7 @@
 /* ===== กติกาออเดอร์ตามร้าน (pure — ใช้ใน /api/orders และเทสต์ได้โดยไม่ต้องมี DB) ===== */
 
 import { closedMessage, getShopStatus } from "./shopHours";
-import { bookableDates, type Shop } from "./shops";
+import { bookableDates, photoWindow, thaiTime, type Shop } from "./shops";
 import { isBasketOffered, offeredServices, type BasePriceRow, type Basket } from "./pricing";
 
 export type RuleError = { status: number; error: string; message: string };
@@ -50,5 +50,38 @@ export function checkOrderRules(i: OrderRuleInput): RuleError | null {
   if (i.orderType === "normal" && !i.basketPhotoUrl)
     return fail(400, "missing_basket_photo", "กรุณาแนบรูปตะกร้าผ้า");
 
+  return null;
+}
+
+/* ===== ส่งรูปตะกร้าทีหลัง (ออเดอร์จองรอบ) ===== */
+
+export type PhotoUploadInput = {
+  order: { customer_id: string; order_type: string; status: string; scheduled_date: string | null } | null;
+  userId: string;
+  shop: Pick<Shop, "pickup_time" | "photo_cutoff_minutes"> | null;
+  photoUrl: string;
+  allowedPrefix: string; // public URL ของ bucket ตะกร้า (กันส่งลิงก์จากเว็บอื่น)
+  now: Date;
+};
+
+export function checkBasketPhotoUpload(i: PhotoUploadInput): RuleError | null {
+  const { order } = i;
+  if (!order) return fail(404, "not_found", "ไม่พบออเดอร์");
+  if (order.customer_id !== i.userId) return fail(403, "forbidden", "ไม่ใช่ออเดอร์ของคุณ");
+  if (order.order_type !== "booking" || !order.scheduled_date)
+    return fail(400, "not_round_order", "ออเดอร์นี้ไม่ใช่ออเดอร์จองรอบ");
+  if (!["pending", "accepted"].includes(order.status))
+    return fail(400, "invalid_status", "ออเดอร์นี้เริ่มดำเนินการแล้ว ส่งรูปไม่ได้");
+  if (!i.allowedPrefix || !i.photoUrl.startsWith(i.allowedPrefix))
+    return fail(400, "invalid_photo_url", "รูปไม่ถูกต้อง กรุณาอัปโหลดใหม่");
+  if (!i.shop) return fail(400, "invalid_shop", "ไม่พบข้อมูลร้าน");
+
+  const w = photoWindow(order.scheduled_date, i.shop, i.now);
+  if (w.state !== "open")
+    return fail(
+      400,
+      "photo_window_closed",
+      `ส่งรูปตะกร้าได้ตั้งแต่ 00:00 ถึง ${thaiTime(w.closesAt)} น. ของวันรับผ้า`,
+    );
   return null;
 }
