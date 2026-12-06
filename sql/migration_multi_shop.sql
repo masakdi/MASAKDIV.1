@@ -49,54 +49,82 @@ ALTER TABLE public.orders                 ADD COLUMN IF NOT EXISTS shop_id text 
 
 CREATE INDEX IF NOT EXISTS orders_shop_id_idx ON public.orders (shop_id);
 
--- ---------- 3) unique เดิม (คอลัมน์เดียว) → unique ต่อร้าน ----------
--- ชื่อ constraint เดิมไม่แน่นอน (inline UNIQUE หรือ booking_configs_day_unique) จึงค้นจาก catalog
-CREATE OR REPLACE FUNCTION pg_temp.drop_single_col_unique(tbl text, col text) RETURNS void
+-- ---------- 3) unique เดิม → unique ต่อร้าน ----------
+-- unique ทุกตัว (ยกเว้น primary key) ในตารางราคา/ตั้งค่าที่ยังไม่มี shop_id → สร้างใหม่ให้มี shop_id นำหน้า
+-- ฐานข้อมูลจริงมี unique ที่ไม่อยู่ใน schema.sql (เช่น laundry_base_prices (size, svc)) จึงค้นจาก catalog ทั้งหมด
+-- ไม่ยุ่งกับ orders (order_number ต้อง unique ทั้งระบบ)
+CREATE OR REPLACE FUNCTION pg_temp.scope_uniques_to_shop(tbl text) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
   rel oid := format('public.%I', tbl)::regclass;
-  att smallint;
+  shop_att smallint;
   r record;
+  cols text;
+  target text;
 BEGIN
-  SELECT attnum INTO att FROM pg_attribute WHERE attrelid = rel AND attname = col AND NOT attisdropped;
-  IF att IS NULL THEN RETURN; END IF;
+  SELECT attnum INTO shop_att FROM pg_attribute WHERE attrelid = rel AND attname = 'shop_id' AND NOT attisdropped;
+  IF shop_att IS NULL THEN RAISE EXCEPTION 'ตาราง % ยังไม่มีคอลัมน์ shop_id', tbl; END IF;
 
+  -- (ก) unique constraint
   FOR r IN
-    SELECT conname FROM pg_constraint
-    WHERE conrelid = rel AND contype = 'u' AND conkey = ARRAY[att]
+    SELECT c.conname, c.conkey FROM pg_constraint c
+    WHERE c.conrelid = rel AND c.contype = 'u' AND NOT (shop_att = ANY (c.conkey))
   LOOP
+    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY k.ord) INTO cols
+    FROM unnest(r.conkey) WITH ORDINALITY AS k(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = rel AND a.attnum = k.attnum;
+    target := format('UNIQUE (shop_id, %s)', cols);
+
     EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I', tbl, r.conname);
+    -- unique ซ้ำกันสองตัวบนคอลัมน์เดียวกัน (เช่น booking_configs) → สร้างกลับแค่ตัวเดียว
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = rel AND contype = 'u' AND pg_get_constraintdef(oid) = target) THEN
+      EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I %s', tbl, r.conname, target);
+    END IF;
   END LOOP;
 
-  -- unique index ที่สร้างแยก (ไม่ได้หนุน constraint)
+  -- (ข) unique index ที่สร้างแยก (ไม่ได้หนุน constraint)
   FOR r IN
-    SELECT ic.relname AS idx
+    SELECT ic.relname AS idx, i.indkey::int2[] AS keys,
+           (i.indpred IS NOT NULL OR i.indexprs IS NOT NULL OR i.indnatts <> i.indnkeyatts) AS complex
     FROM pg_index i
     JOIN pg_class ic ON ic.oid = i.indexrelid
     WHERE i.indrelid = rel AND i.indisunique AND NOT i.indisprimary
-      AND i.indnatts = 1 AND i.indkey[0] = att
+      AND NOT (shop_att = ANY (i.indkey::int2[]))
       AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = i.indexrelid)
   LOOP
+    IF r.complex THEN
+      RAISE EXCEPTION 'unique index % บนตาราง % ซับซ้อนเกินจะแปลงอัตโนมัติ (partial/expression/include) — แก้เองก่อนแล้วรันใหม่', r.idx, tbl;
+    END IF;
+    SELECT string_agg(quote_ident(a.attname), ', ' ORDER BY k.ord) INTO cols
+    FROM unnest(r.keys) WITH ORDINALITY AS k(attnum, ord)
+    JOIN pg_attribute a ON a.attrelid = rel AND a.attnum = k.attnum;
+
     EXECUTE format('DROP INDEX public.%I', r.idx);
+    EXECUTE format('CREATE UNIQUE INDEX %I ON public.%I (shop_id, %s)', r.idx, tbl, cols);
   END LOOP;
 END $$;
 
-SELECT pg_temp.drop_single_col_unique('delivery_fee_schedules', 'mode');
-SELECT pg_temp.drop_single_col_unique('booking_configs', 'day_of_week');
-SELECT pg_temp.drop_single_col_unique('bedding_prices', 'key');
+SELECT pg_temp.scope_uniques_to_shop('laundry_base_prices');
+SELECT pg_temp.scope_uniques_to_shop('laundry_supplies');
+SELECT pg_temp.scope_uniques_to_shop('delivery_fee_schedules');
+SELECT pg_temp.scope_uniques_to_shop('bedding_prices');
+SELECT pg_temp.scope_uniques_to_shop('booking_configs');
 
-DO $$
+-- unique ที่โค้ดใช้ (upsert วันรอบ ฯลฯ) ต้องมีแน่ ๆ ถึงฐานข้อมูลเดิมจะไม่มี
+CREATE OR REPLACE FUNCTION pg_temp.ensure_unique(tbl text, conname text, def text) RETURNS void
+LANGUAGE plpgsql AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'delivery_fee_schedules_shop_mode_key') THEN
-    ALTER TABLE public.delivery_fee_schedules ADD CONSTRAINT delivery_fee_schedules_shop_mode_key UNIQUE (shop_id, mode);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'booking_configs_shop_day_key') THEN
-    ALTER TABLE public.booking_configs ADD CONSTRAINT booking_configs_shop_day_key UNIQUE (shop_id, day_of_week);
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'bedding_prices_shop_key_key') THEN
-    ALTER TABLE public.bedding_prices ADD CONSTRAINT bedding_prices_shop_key_key UNIQUE (shop_id, key);
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = format('public.%I', tbl)::regclass AND contype = 'u' AND pg_get_constraintdef(oid) = def
+  ) THEN
+    EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I %s', tbl, conname, def);
   END IF;
 END $$;
+
+SELECT pg_temp.ensure_unique('delivery_fee_schedules', 'delivery_fee_schedules_shop_mode_key', 'UNIQUE (shop_id, mode)');
+SELECT pg_temp.ensure_unique('booking_configs', 'booking_configs_shop_day_key', 'UNIQUE (shop_id, day_of_week)');
+SELECT pg_temp.ensure_unique('bedding_prices', 'bedding_prices_shop_key_key', 'UNIQUE (shop_id, key)');
 
 -- ---------- 4) ราคาตั้งต้นของร้านนากลาง = ก๊อปจาก มทส. ----------
 -- ก๊อปทุกคอลัมน์ยกเว้น id / shop_id / created_at / updated_at (ใช้ค่า default)
