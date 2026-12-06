@@ -9,6 +9,7 @@ import {
   type BeddingOrder,
 } from "@/app/lib/bedding";
 import { computePricing, type Basket, type DeliveryMode, type PricingCoupon } from "@/app/lib/pricing";
+import { bangkokToday } from "@/app/lib/shops";
 
 const int = (v: unknown, min: number, max: number) => {
   const n = Math.floor(Number(v));
@@ -42,9 +43,8 @@ const sanitizeBedding = (raw: any): BeddingOrder => ({
   softener: !!raw?.softener,
 });
 
-/* "YYYY-MM-DD" ของวันนี้ตามเวลาไทย */
-export const bangkokToday = (now = new Date()) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(now);
+/* "YYYY-MM-DD" ของวันนี้ตามเวลาไทย (ย้ายไปไว้ที่ lib/shops.ts) */
+export { bangkokToday };
 
 /* วันจองต้องเป็นพรุ่งนี้ถึงอีก 14 วัน (ตรงกับตัวเลือกในหน้าสั่งซัก) */
 export function validateScheduledDate(date: unknown, now = new Date()): string | null {
