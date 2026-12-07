@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireLineUser } from "@/app/lib/lineAuthServer";
 
 export async function POST(req: Request) {
   try {
@@ -9,8 +10,11 @@ export async function POST(req: Request) {
       { auth: { persistSession: false } }
     );
 
+    // ผู้ใช้ = เจ้าของ LINE access token ที่ LINE ยืนยันแล้ว (ไม่เชื่อ user_id ที่หน้าเว็บส่งมา)
+    const auth = await requireLineUser(req);
+    if (!auth.ok) return auth.response;
+    const user_id = auth.userId;
     const {
-      user_id,
       first_name,
       last_name,
       nickname,

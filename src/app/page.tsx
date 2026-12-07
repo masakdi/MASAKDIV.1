@@ -34,13 +34,7 @@ import {
   usedUnitPrices,
   type BeddingOrder,
 } from "./lib/bedding";
-import {
-  getUserCoupons,
-  calculateDiscount,
-  markCouponUsed,
-  getUserTier,
-  type Coupon,
-} from "@/app/actions/coupon";
+import { getUserCoupons, type Coupon } from "@/app/actions/coupon";
 import {
   Ticket,
   Receipt,
@@ -487,9 +481,11 @@ export default function HomePage() {
         const promises = [];
         const uid = sessionStorage.getItem("user_id");
 
+        // server รู้ว่าเป็นใครจาก LINE access token (ไม่ส่ง user_id)
+        const lineToken = liff.getAccessToken() ?? "";
         if (uid) {
           promises.push(
-            fetch(`/api/membership?user_id=${uid}`)
+            fetch("/api/membership", { headers: { Authorization: `Bearer ${lineToken}` } })
               .then((r) => r.json())
               .then((d) => {
                 setMembershipTier(d.user.membership_tier || "verified_user");
@@ -505,7 +501,7 @@ export default function HomePage() {
                 setGoogleMapLink((v) => v || u.google_map_link || "");
               })
           );
-          promises.push(getUserCoupons(uid).then(setAvailableCoupons));
+          promises.push(getUserCoupons(lineToken).then(setAvailableCoupons));
         }
 
         // ราคาและวันรอบโหลดตามร้านที่เลือก (effect [shopId] ด้านล่าง)
@@ -799,19 +795,14 @@ export default function HomePage() {
         pickup_slot: orderType === "booking" ? pickupSlot || null : null,
         shop_id: shopId,
       };
+      // ลูกค้า = เจ้าของ LINE access token (server ไม่เชื่อ customer_id) · ตัดคูปองทำฝั่ง server
       const res = await fetch("/api/orders", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${liff.getAccessToken() ?? ""}` },
         body: JSON.stringify(payload),
       });
       const orderData = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(orderData.message || "บันทึกไม่สำเร็จ");
-      if (selectedCoupon && uid)
-        await markCouponUsed(
-          uid,
-          selectedCoupon.code,
-          orderData.data?.id || "unknown",
-        );
       await Swal.fire("สำเร็จ 🎉", "ส่งออเดอร์เรียบร้อยแล้ว", "success");
       localStorage.removeItem("order_draft");
       sessionStorage.removeItem("orderForm");

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireLineUser } from "@/app/lib/lineAuthServer";
 
 type Basket = {
   size: string;
@@ -17,12 +18,14 @@ export async function POST(req: Request) {
       { auth: { persistSession: false } }
     );
 
+    // ผู้ใช้ = เจ้าของ LINE access token ที่ LINE ยืนยันแล้ว (ไม่เชื่อ user_id ที่หน้าเว็บส่งมา)
+    const auth = await requireLineUser(req);
+    if (!auth.ok) return auth.response;
+    const user_id = auth.userId;
     const {
-      user_id,
       baskets,
       delivery_mode,
     }: {
-      user_id: string;
       baskets: Basket[];
       delivery_mode: "pickup_only" | "pickup_and_return";
     } = await req.json();

@@ -1,7 +1,6 @@
 "use client"
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { supa } from "@/app/lib/supabaseClient";
 import { beddingSupplies, describeBedding, isBeddingOrder } from "@/app/lib/bedding";
 import ShopSettingsEditor from "@/app/components/ShopSettingsEditor";
 import { isMissingBasketPhoto, slotLabel, type PickupSlot, type Shop } from "@/app/lib/shops";
@@ -165,14 +164,19 @@ export default function AdminDispatchPage() {
     }
   };
 
-  // Load reports directly (client)
+  // Load reports via admin API (ตาราง reports ปิดไม่ให้ anon key อ่าน)
   const loadReports = async () => {
-    const { data, error } = await supa
-      .from("reports")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (!error && data) setReports(data);
+    try {
+      const resp = await fetch("/api/admin/reports-list", {
+        headers: { "x-admin-token": sessionStorage.getItem("admin_token") || "" },
+        cache: "no-store",
+      });
+      if (!resp.ok) throw new Error("load reports failed");
+      const json = await resp.json();
+      setReports(json.data || []);
+    } catch (err) {
+      console.error("Exception loading reports:", err); // เก็บรายการเดิมไว้
+    }
   };
 
   // Initial load
@@ -360,12 +364,14 @@ export default function AdminDispatchPage() {
     }
   };
 
-  // อัปเดตออเดอร์: ดึงผ่าน API แอดมินทุก 15 วินาทีตอนเปิดแท็บอยู่ + ทันทีที่กลับมาที่แท็บ
-  // (ไม่ใช้ realtime ของ Supabase เพราะต้องให้ anon key อ่านตาราง orders ได้ = ใครก็อ่านออเดอร์ทุกคนได้)
+  // อัปเดตออเดอร์และแจ้งปัญหา: ดึงผ่าน API แอดมินทุก 15 วินาทีตอนเปิดแท็บอยู่ + ทันทีที่กลับมาที่แท็บ
+  // (ไม่ใช้ realtime ของ Supabase เพราะต้องให้ anon key อ่านตาราง orders/reports ได้ = ใครก็อ่านได้)
   useEffect(() => {
     if (!authOk) return;
     const refresh = () => {
-      if (document.visibilityState === "visible") loadOrders(true);
+      if (document.visibilityState !== "visible") return;
+      loadOrders(true);
+      loadReports();
     };
     const t = setInterval(refresh, 15_000);
     document.addEventListener("visibilitychange", refresh);
@@ -374,49 +380,6 @@ export default function AdminDispatchPage() {
       document.removeEventListener("visibilitychange", refresh);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authOk]);
-
-  // ✅ Realtime subscription สำหรับ reports
-  useEffect(() => {
-    if (!authOk) return;
-
-    console.log("🔔 [Admin] กำลังตั้งค่า Realtime subscription สำหรับ reports");
-
-    const reportsChannel = supa
-      .channel("admin-reports")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "reports",
-        },
-        async (payload) => {
-          console.log("📬 [Admin] ได้รับการอัพเดท report:", payload);
-
-          if (payload.eventType === "INSERT") {
-            const newReport = payload.new as ReportItem;
-            setReports((prev) => [newReport, ...prev]);
-            // แจ้ง Discord ส่งจาก /api/reports ที่เดียว (ห้ามส่งซ้ำจากหน้านี้)
-          } else if (payload.eventType === "UPDATE") {
-            const updatedReport = payload.new as ReportItem;
-            setReports((prev) =>
-              prev.map((r) => (r.id === updatedReport.id ? updatedReport : r))
-            );
-          } else if (payload.eventType === "DELETE") {
-            const deletedId = payload.old.id;
-            setReports((prev) => prev.filter((r) => r.id !== deletedId));
-          }
-        }
-      )
-      .subscribe((status) => {
-        console.log("🔔 [Admin] Reports subscription status:", status);
-      });
-
-    return () => {
-      console.log("🔕 [Admin] ปิด reports subscription");
-      supa.removeChannel(reportsChannel);
-    };
   }, [authOk]);
 
   // ✅ ฟังก์ชันส่ง Discord notification
