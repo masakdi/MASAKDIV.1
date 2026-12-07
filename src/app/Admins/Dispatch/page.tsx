@@ -375,27 +375,7 @@ export default function AdminDispatchPage() {
           if (payload.eventType === "INSERT") {
             const newOrder = payload.new as OrderItem;
             setOrders((prev) => [newOrder, ...prev]);
-
-            // ✅ ส่ง Discord notification เมื่อมีออเดอร์ใหม่
-            const total = (newOrder.base_price ?? 0) +
-                          (newOrder.supplies_total ?? 0) +
-                          (newOrder.delivery_fee ?? 0) +
-                          (newOrder.platform_fee ?? 0) -
-                          (newOrder.discount_amount ?? 0);
-
-            try {
-              await fetch("/api/discord/notify", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  type: "new_order",
-                  data: { ...newOrder, total },
-                }),
-              });
-              console.log("✅ Discord notification sent for new order");
-            } catch (error) {
-              console.error("❌ Failed to send Discord notification:", error);
-            }
+            // แจ้ง Discord ส่งจาก /api/orders ที่เดียว (ห้ามส่งซ้ำจากหน้านี้ ไม่งั้นได้ข้อความซ้ำทุกแท็บแอดมินที่เปิด)
           } else if (payload.eventType === "UPDATE") {
             const updatedOrder = payload.new as OrderItem;
             setOrders((prev) =>
@@ -438,21 +418,7 @@ export default function AdminDispatchPage() {
           if (payload.eventType === "INSERT") {
             const newReport = payload.new as ReportItem;
             setReports((prev) => [newReport, ...prev]);
-
-            // ✅ ส่ง Discord notification เมื่อมีรีพอร์ตใหม่
-            try {
-              await fetch("/api/discord/notify", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  type: "new_report",
-                  data: newReport,
-                }),
-              });
-              console.log("✅ Discord notification sent for new report");
-            } catch (error) {
-              console.error("❌ Failed to send Discord notification:", error);
-            }
+            // แจ้ง Discord ส่งจาก /api/reports ที่เดียว (ห้ามส่งซ้ำจากหน้านี้)
           } else if (payload.eventType === "UPDATE") {
             const updatedReport = payload.new as ReportItem;
             setReports((prev) =>
