@@ -43,15 +43,8 @@ export const supa = new Proxy(
   }
 ) as SupabaseClient
 
-/* ===== Storage Buckets ===== */
-// สลิปชำระเงิน
-export const BUCKET_SLIPS = 'uploads-slips'
-
-// รูปตะกร้าผ้า
-export const BUCKET_BASKETS = 'uploads-baskets'
-
-// รูปจากการรีพอร์ต
-export const BUCKET_REPORTS = 'uploads-reports'
+/* ===== Storage Buckets (ประกาศที่ lib/buckets.ts ใช้ร่วมกับ server) ===== */
+export { BUCKET_SLIPS, BUCKET_BASKETS, BUCKET_REPORTS } from './buckets'
 
 /* ===== Other Config ===== */
 export const QR_URL = process.env.NEXT_PUBLIC_QR_CODE_IMAGE_URL || ''

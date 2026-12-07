@@ -216,3 +216,37 @@ export function computePricing(i: PricingInput) {
     summary,
   };
 }
+
+/* ===== บริการที่ร้านรับ (ดูจากแถวราคาที่ active ของร้านนั้น) =====
+   ขนาดเปิดรับเมื่อมีแถว wash_only หรือ dry_only, ซัก+อบ ได้เมื่อมีทั้งสองแถว */
+export type OfferedServices = Partial<Record<SizeKey, ServiceType[]>>;
+
+export function offeredServices(basePrices: BasePriceRow[]): OfferedServices {
+  const out: OfferedServices = {};
+  for (const size of ["S", "M", "L"] as SizeKey[]) {
+    const has = (svc: ServiceType) => basePrices.some((p) => p.size === size && p.svc === svc);
+    const wash = has("wash_only");
+    const dry = has("dry_only");
+    const list: ServiceType[] = [];
+    if (wash && dry) list.push("wash_and_dry");
+    if (wash) list.push("wash_only");
+    if (dry) list.push("dry_only");
+    if (list.length) out[size] = list;
+  }
+  return out;
+}
+
+export const isBasketOffered = (b: Basket, offered: OfferedServices): boolean =>
+  !!b.size && !!b.service && !!offered[b.size]?.includes(b.service);
+
+/* ล้างขนาด/บริการที่ร้านไม่รับ ให้ลูกค้าเลือกใหม่ (ห้ามปล่อยไปคิดราคาเป็น 0) */
+export const pruneBaskets = (baskets: Basket[], offered: OfferedServices): Basket[] =>
+  baskets.map((b) => {
+    if (b.size && !offered[b.size]) return { ...b, size: "", service: "" };
+    if (b.size && b.service && !offered[b.size]!.includes(b.service)) return { ...b, service: "" };
+    return b;
+  });
+
+/* แอดมินเปิดรับขนาดได้เมื่อทุกแถวราคามากกว่า 0 (แถวที่เพิ่งเพิ่มมีราคา 0 — กันลูกค้าสั่งฟรี) */
+export const sizeOpenBlocker = (rows: { price_ex_delivery: number | string }[]): string | null =>
+  rows.some((r) => !(Number(r.price_ex_delivery) > 0)) ? "ตั้งราคาซัก/อบของขนาดนี้ให้มากกว่า 0 ก่อนเปิดรับ" : null;

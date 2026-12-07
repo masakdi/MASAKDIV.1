@@ -9,6 +9,9 @@ import {
   type BeddingOrder,
 } from "@/app/lib/bedding";
 import { computePricing, type Basket, type DeliveryMode, type PricingCoupon } from "@/app/lib/pricing";
+import { bangkokToday, type Shop } from "@/app/lib/shops";
+import { loadShop } from "@/app/lib/shopsServer";
+import { checkOrderRules } from "@/app/lib/orderRules";
 
 const int = (v: unknown, min: number, max: number) => {
   const n = Math.floor(Number(v));
@@ -42,23 +45,14 @@ const sanitizeBedding = (raw: any): BeddingOrder => ({
   softener: !!raw?.softener,
 });
 
-/* "YYYY-MM-DD" ของวันนี้ตามเวลาไทย */
-export const bangkokToday = (now = new Date()) =>
-  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(now);
-
-/* วันจองต้องเป็นพรุ่งนี้ถึงอีก 14 วัน (ตรงกับตัวเลือกในหน้าสั่งซัก) */
-export function validateScheduledDate(date: unknown, now = new Date()): string | null {
-  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return "กรุณาเลือกวันจอง";
-  const toDays = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86_400_000;
-  const diff = toDays(date) - toDays(bangkokToday(now));
-  if (diff < 1 || diff > 14) return "วันจองไม่ถูกต้อง กรุณาเลือกวันใหม่";
-  return null;
-}
+/* "YYYY-MM-DD" ของวันนี้ตามเวลาไทย (ย้ายไปไว้ที่ lib/shops.ts) */
+export { bangkokToday };
 
 type Result =
   | { ok: false; status: number; error: string; message: string }
   | {
       ok: true;
+      shop: Shop;
       pricing: ReturnType<typeof computePricing>;
       addons: Record<string, unknown>;
       freeDeliveryUsed: boolean;
@@ -75,26 +69,48 @@ export async function priceOrderOnServer(
   const deliveryMode: DeliveryMode =
     body.delivery?.mode === "pickup_only" ? "pickup_only" : "pickup_and_return";
 
-  const [bp, df, sp, pf, bd, user] = await Promise.all([
-    supa.from("laundry_base_prices").select("size, svc, price_ex_delivery").eq("active", true),
-    supa.from("delivery_fee_schedules").select("*").eq("active", true),
-    supa.from("laundry_supplies").select("key, size, price").eq("active", true),
+  // หน้าเว็บที่เปิดค้างไว้ตั้งแต่ก่อนมีหลายร้านจะไม่ส่ง shop_id มา → ถือเป็นร้าน มทส.
+  const shopId = typeof body.shop_id === "string" && body.shop_id ? body.shop_id : "sut";
+  const basketPhotoUrl =
+    typeof body.addons?.basket_photo_url === "string" && body.addons.basket_photo_url
+      ? body.addons.basket_photo_url
+      : null;
+
+  const [shop, bc, bp, df, sp, pf, bd, user] = await Promise.all([
+    loadShop(shopId),
+    supa.from("booking_configs").select("day_of_week").eq("is_active", true).eq("shop_id", shopId),
+    supa.from("laundry_base_prices").select("size, svc, price_ex_delivery").eq("active", true).eq("shop_id", shopId),
+    supa.from("delivery_fee_schedules").select("*").eq("active", true).eq("shop_id", shopId),
+    supa.from("laundry_supplies").select("key, size, price").eq("active", true).eq("shop_id", shopId),
     supa.from("platform_fees").select("amount").eq("fee_type", "standard").single(),
-    supa.from("bedding_prices").select("key, price").eq("active", true),
+    supa.from("bedding_prices").select("key, price").eq("active", true).eq("shop_id", shopId),
     supa.from("users").select("membership_tier, free_delivery_count").eq("id", customerId).single(),
   ]);
-  if (bp.error || df.error || sp.error || user.error) {
-    console.error("pricing load failed:", bp.error || df.error || sp.error || user.error);
+  if (bc.error || bp.error || df.error || sp.error || user.error) {
+    console.error("pricing load failed:", bc.error || bp.error || df.error || sp.error || user.error);
     return { ok: false, status: 500, error: "pricing_unavailable", message: "โหลดราคาไม่สำเร็จ กรุณาลองใหม่" };
-  }
-  if (isBedding && (bd.error || !bd.data?.length)) {
-    return { ok: false, status: 400, error: "bedding_unavailable", message: "ขณะนี้ยังไม่เปิดบริการซักเครื่องนอน" };
   }
 
   const membershipTier = user.data?.membership_tier || "verified_user";
   const baskets = isBedding ? [] : sanitizeBaskets(body.addons?.baskets);
   const bedding = isBedding ? sanitizeBedding(body.addons?.bedding) : EMPTY_BEDDING;
   const beddingPrices = bd.data ? toPriceMap(bd.data) : null;
+
+  // กติกาตามร้าน: ร้านเปิดอยู่, เวลาทำการ, วันรอบ/สิทธิ์ Gold, ขนาด/บริการที่ร้านรับ, รูปตะกร้า
+  const ruleError = checkOrderRules({
+    shop,
+    orderType,
+    scheduledDate: typeof body.scheduled_date === "string" ? body.scheduled_date : null,
+    activeDays: (bc.data || []).map((r: any) => Number(r.day_of_week)),
+    membershipTier,
+    isBedding,
+    hasBedding: !bd.error && !!bd.data?.length,
+    baskets,
+    basePrices: bp.data || [],
+    basketPhotoUrl,
+    now,
+  });
+  if (ruleError) return { ok: false, ...ruleError };
 
   if (isBedding ? bedding.lines.length === 0 : baskets.length === 0) {
     return { ok: false, status: 400, error: "empty_order", message: "ไม่มีรายการในออเดอร์" };
@@ -166,11 +182,13 @@ export async function priceOrderOnServer(
         service: "bedding",
         baskets: [],
         bedding: { ...bedding, unit_prices: usedUnitPrices(bedding, beddingPrices || {}) },
+        basket_photo_url: basketPhotoUrl,
       }
-    : { ...body.addons, baskets };
+    : { ...body.addons, baskets, basket_photo_url: basketPhotoUrl }; // จองรอบ: null จนกว่าลูกค้าส่งรูปในวันรับ
 
   return {
     ok: true,
+    shop: shop!, // checkOrderRules ผ่านแล้ว = มีร้านแน่นอน
     pricing,
     addons,
     freeDeliveryUsed: pricing.summary.discountLabel.includes("ฟรีค่าส่ง"),

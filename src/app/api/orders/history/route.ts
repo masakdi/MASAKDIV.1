@@ -27,7 +27,11 @@ export async function POST(req: Request) {
         delivery_fee,
         created_at,
         note,
-        addons
+        addons,
+        order_type,
+        scheduled_date,
+        shop_id,
+        shop:shops ( name, pickup_time, photo_cutoff_minutes )
       `)
       .eq("customer_id", user_id)
       .order("created_at", { ascending: false })

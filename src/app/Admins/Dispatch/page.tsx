@@ -3,7 +3,9 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { supa } from "@/app/lib/supabaseClient";
 import { beddingSupplies, describeBedding, isBeddingOrder } from "@/app/lib/bedding";
-import ShopHoursEditor from "@/app/components/ShopHoursEditor";
+import ShopSettingsEditor from "@/app/components/ShopSettingsEditor";
+import { bangkokToday, isMissingBasketPhoto, type Shop } from "@/app/lib/shops";
+import { sizeOpenBlocker } from "@/app/lib/pricing";
 import {
   Clipboard, Check, X, Phone, MapPin, User, ArrowLeft,
   DollarSign, Package, RefreshCw, ChevronDown, Search,
@@ -39,6 +41,7 @@ type OrderItem = {
   addons?: any;
   order_type?: 'normal' | 'booking' | string | null;
   scheduled_date?: string | null;
+  shop_id?: string | null;
   deleted_at?: string | null;
 };
 
@@ -92,11 +95,15 @@ export default function AdminDispatchPage() {
   const [platformFees, setPlatformFees] = useState<any[]>([]);
   const [beddingPrices, setBeddingPrices] = useState<any[]>([]);
   const [deliveryFees, setDeliveryFees] = useState<any[]>([]);
+  // ร้านตามเขต — แท็บบริการแสดง/แก้ทีละร้าน
+  const [adminShops, setAdminShops] = useState<Shop[]>([]);
+  const [serviceShopId, setServiceShopId] = useState("sut");
 
   // UI states
   const [loading, setLoading] = useState(false);
   const loadingRef = useRef(false);
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [shopFilter, setShopFilter] = useState<string>("all"); // กรองออเดอร์ตามร้าน
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "price">("newest");
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
@@ -172,15 +179,36 @@ export default function AdminDispatchPage() {
     if (!authOk) return;
     loadOrders();
     loadReports();
-    loadServiceConfigs();
+    loadAdminShops();
   }, [authOk]);
 
-  const loadServiceConfigs = async () => {
+  // สลับร้านในแท็บบริการ → โหลดราคาของร้านนั้น
+  useEffect(() => {
+    if (!authOk) return;
+    loadServiceConfigs(serviceShopId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authOk, serviceShopId]);
+
+  // ชื่อร้านของออเดอร์ (ออเดอร์เก่าก่อนมีหลายร้าน = มทส.)
+  const shopName = (id?: string | null) => adminShops.find((s) => s.id === (id || "sut"))?.name ?? (id || "sut");
+
+  const loadAdminShops = async () => {
     const token = sessionStorage.getItem("admin_token") || "";
     try {
+      const res = await fetch("/api/admin/shops", { headers: { "x-admin-token": token } });
+      if (res.ok) setAdminShops((await res.json()).shops || []);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const loadServiceConfigs = async (shopId: string = serviceShopId) => {
+    const token = sessionStorage.getItem("admin_token") || "";
+    const q = `?shop_id=${encodeURIComponent(shopId)}`;
+    try {
       const [res1, res2] = await Promise.all([
-        fetch("/api/admin/prices", { headers: { "x-admin-token": token } }),
-        fetch("/api/admin/delivery-fees", { headers: { "x-admin-token": token } })
+        fetch(`/api/admin/prices${q}`, { headers: { "x-admin-token": token } }),
+        fetch(`/api/admin/delivery-fees${q}`, { headers: { "x-admin-token": token } })
       ]);
       if (res1.ok) {
         const { basePrices, supplies, platformFees, beddingPrices } = await res1.json();
@@ -232,6 +260,49 @@ export default function AdminDispatchPage() {
     }
   };
 
+  /* เปิด/ปิดแถวราคาหลายแถวพร้อมกัน (ขนาดตะกร้า / บริการเครื่องนอน) */
+  const setRowsActive = async (type: "basePrice" | "bedding", rows: any[], active: boolean) => {
+    const token = sessionStorage.getItem("admin_token") || "";
+    try {
+      const results = await Promise.all(
+        rows.map((r) =>
+          fetch("/api/admin/prices", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", "x-admin-token": token },
+            body: JSON.stringify({ type, id: r.id, updates: { active } }),
+          })
+        )
+      );
+      if (results.some((r) => !r.ok)) Swal.fire("Error", "อัปเดตบางรายการไม่สำเร็จ", "error");
+    } catch (err) {
+      console.error(err);
+    } finally {
+      loadServiceConfigs();
+    }
+  };
+
+  /* ร้านนี้ยังไม่มีขนาดนี้เลย → สร้างแถวซัก/อบ ราคา 0 แบบปิดไว้ ให้แอดมินตั้งราคาแล้วค่อยเปิด */
+  const addSizeRows = async (size: string) => {
+    const token = sessionStorage.getItem("admin_token") || "";
+    try {
+      const res = await fetch("/api/admin/prices", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-admin-token": token },
+        body: JSON.stringify({
+          type: "basePrice",
+          shop_id: serviceShopId,
+          data: ["wash_only", "dry_only"].map((svc) => ({ size, svc, price_ex_delivery: 0, active: false })),
+        }),
+      });
+      if (!res.ok) throw new Error((await res.json()).error || "เพิ่มไม่สำเร็จ");
+      Swal.fire({ title: "เพิ่มแล้ว", text: `ตั้งราคา Size ${size} แล้วกด "เปิดรับขนาดนี้"`, icon: "success" });
+    } catch (err: any) {
+      Swal.fire("Error", err.message, "error");
+    } finally {
+      loadServiceConfigs();
+    }
+  };
+
   const handleUpdateDelivery = async (item: any) => {
     const { value: formValues } = await Swal.fire({
       title: 'แก้ไขค่าส่ง',
@@ -244,7 +315,7 @@ export default function AdminDispatchPage() {
           </div>
           <div><label class="text-xs font-bold block mb-1">Extra per basket</label><input id="swal-extra" class="swal2-input !m-0 !w-full" type="number" value="${item.extra_per_basket}"></div>
           
-          <p class="font-bold text-purple-800 text-sm border-b pb-1 mb-2 mt-4">📅 จองล่วงหน้า (Booking)</p>
+          <p class="font-bold text-purple-800 text-sm border-b pb-1 mb-2 mt-4">📅 จองรอบ (Booking)</p>
           <div class="grid grid-cols-2 gap-4">
             <div><label class="text-xs font-bold block mb-1 text-purple-700">Booking Fee 1</label><input id="swal-bfee1" class="swal2-input !m-0 !w-full border-purple-200" type="number" value="${item.booking_fee_1 || 0}"></div>
             <div><label class="text-xs font-bold block mb-1 text-purple-700">Booking Fee 2</label><input id="swal-bfee2" class="swal2-input !m-0 !w-full border-purple-200" type="number" value="${item.booking_fee_2 || 0}"></div>
@@ -658,7 +729,8 @@ const shareOrder = async (order: OrderItem) => {
   const text = `
 🆕 ออเดอร์ใหม่!
 Order: ${order.order_number || `#${order.id.slice(0, 8)}`}
-ประเภท: ${order.order_type === 'booking' ? `📅 จองล่วงหน้า (${order.scheduled_date ? new Date(order.scheduled_date).toLocaleDateString('th-TH') : '-'})` : '⚡ สั่งด่วน'}
+ร้าน: ${shopName(order.shop_id)}
+ประเภท: ${order.order_type === 'booking' ? `📅 จองรอบ (${order.scheduled_date ? new Date(order.scheduled_date).toLocaleDateString('th-TH') : '-'})` : '⚡ สั่งด่วน'}
 ${deliveryMode}
 
 👤 ข้อมูลลูกค้า
@@ -775,7 +847,8 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
         matchDate = itemDate <= new Date(end.getTime() + 86400000);
       }
 
-      return matchStatus && matchSearch && matchDate;
+      const matchShop = shopFilter === "all" || (o.shop_id || "sut") === shopFilter;
+      return matchStatus && matchSearch && matchDate && matchShop;
     })
     .sort((a, b) => {
       if (sortBy === "newest") return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
@@ -1290,7 +1363,7 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                 {[
                   { value: "all", label: "ทั้งหมด", icon: Package, color: "bg-slate-900" },
                   { value: "today", label: "งานวันนี้", icon: Calendar, color: "bg-rose-500" },
-                  { value: "booking", label: "งานจอง", icon: Bookmark, color: "bg-purple-500" },
+                  { value: "booking", label: "งานรอบ", icon: Bookmark, color: "bg-purple-500" },
                   { value: "pending", label: "รอดำเนินการ", icon: Clock, color: "bg-amber-500" },
                   { value: "accepted", label: "กำลังทำ", icon: RefreshCw, color: "bg-blue-500" },
                   { value: "completed", label: "สำเร็จ", icon: CheckCircle2, color: "bg-emerald-600" },
@@ -1309,6 +1382,23 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                   </button>
                 ))}
               </div>
+
+              {/* Shop Chips — กรองตามร้าน */}
+              {adminShops.length > 1 && (
+                <div className="flex gap-2 overflow-x-auto no-scrollbar py-1">
+                  {[{ id: "all", name: "ทุกร้าน" }, ...adminShops].map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => setShopFilter(s.id)}
+                      className={`px-4 py-2 rounded-2xl text-xs font-black transition-all whitespace-nowrap ${
+                        shopFilter === s.id ? "bg-slate-900 text-white shadow" : "bg-white text-slate-500 border border-slate-100"
+                      }`}
+                    >
+                      🏪 {s.name}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               <div className="flex items-center justify-between text-[11px] font-black text-slate-400 uppercase tracking-widest px-1">
                 <div className="flex gap-4">
@@ -1447,7 +1537,15 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                             {/* Order Type Badge */}
                             {o.order_type === 'booking' && (
                                 <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-100 text-purple-700 ml-1">
-                                    📅 จอง
+                                    📅 รอบ
+                                </span>
+                            )}
+                            <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-600 ml-1">
+                                🏪 {shopName(o.shop_id)}
+                            </span>
+                            {isMissingBasketPhoto(o, bangkokToday()) && (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500 text-white ml-1">
+                                    ยังไม่ส่งรูปตะกร้า
                                 </span>
                             )}
                             {o.order_type === 'normal' && (
@@ -1464,7 +1562,7 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                           <div className="text-[11px] text-slate-500">{timeAgo}</div>
                           {o.order_type === 'booking' && o.scheduled_date && (
                              <div className="text-[10px] text-purple-600 font-medium">
-                               นัดรับ: {new Date(o.scheduled_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit'})}
+                               รอบรับ: {new Date(o.scheduled_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit'})}
                              </div>
                           )}
                         </div>
@@ -1920,10 +2018,34 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
             <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Pricing & Service Configuration</p>
           </div>
 
-          {/* Shop Hours */}
-          <section className="max-w-2xl">
-            <ShopHoursEditor />
-          </section>
+          {/* เลือกร้าน — ทุกอย่างด้านล่างเป็นของร้านนี้ (ยกเว้นค่าบริการระบบที่ใช้ทุกร้าน) */}
+          <div className="flex gap-2 overflow-x-auto no-scrollbar">
+            {adminShops.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => setServiceShopId(s.id)}
+                className={`px-4 h-10 rounded-2xl text-sm font-bold whitespace-nowrap transition-all ${
+                  serviceShopId === s.id ? "bg-slate-900 text-white shadow" : "bg-white text-slate-500 border border-slate-200"
+                }`}
+              >
+                {s.name}
+                {!s.active && <span className="ml-1 text-[10px] font-medium opacity-70">(ปิดอยู่)</span>}
+              </button>
+            ))}
+          </div>
+
+          {/* Shop settings */}
+          {(() => {
+            const cur = adminShops.find((s) => s.id === serviceShopId);
+            return cur ? (
+              <section className="max-w-2xl">
+                <ShopSettingsEditor
+                  shop={cur}
+                  onSaved={(saved) => setAdminShops((list) => list.map((s) => (s.id === saved.id ? saved : s)))}
+                />
+              </section>
+            ) : null;
+          })()}
 
           {/* Base Prices */}
           <section className="space-y-4">
@@ -1942,20 +2064,44 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {['S', 'M', 'L'].map(sz => {
                     const items = basePrices.filter(p => p.size === sz && p.svc !== 'wash_and_dry' && p.svc !== 'wash_dry');
-                    if (items.length === 0) return null;
+                    // ร้านนี้ยังไม่มีขนาดนี้ → ปุ่มเพิ่มขนาด
+                    if (items.length === 0) {
+                      return (
+                        <div key={sz} className="rounded-[2.5rem] border-2 border-dashed border-slate-200 p-6 flex flex-col items-center justify-center gap-3 text-slate-400">
+                          <span className="text-2xl font-black tracking-tighter">Size {sz}</span>
+                          <span className="text-xs">ร้านนี้ยังไม่รับขนาดนี้</span>
+                          <button
+                            onClick={() => addSizeRows(sz)}
+                            className="px-4 h-9 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600 active:scale-95"
+                          >
+                            เพิ่มขนาดนี้
+                          </button>
+                        </div>
+                      );
+                    }
+                    // ขนาดเปิดรับเมื่อมีแถวที่ active อย่างน้อย 1 แถว (ตรงกับ offeredServices ฝั่งลูกค้า)
+                    const sizeOn = items.some(p => p.active);
                     return (
-                        <div key={sz} className="bg-white rounded-[2.5rem] p-2 shadow-xl border border-slate-100 relative overflow-hidden group">
+                        <div key={sz} className={`bg-white rounded-[2.5rem] p-2 shadow-xl border border-slate-100 relative overflow-hidden group ${sizeOn ? "" : "opacity-60"}`}>
                            {/* Size Badge */}
                            <div className="px-6 py-4 flex items-center justify-between border-b border-slate-50">
                               <span className="text-2xl font-black text-slate-900 tracking-tighter">Size {sz}</span>
-                              <div className="w-8 h-8 bg-blue-50 rounded-xl flex items-center justify-center text-[10px] font-black text-blue-400 border border-blue-100/50">
-                                 {sz}
-                              </div>
+                              <button
+                                onClick={() => {
+                                  // เปิดขนาดที่ยังมีราคา 0 ไม่ได้ (แถวที่เพิ่งเพิ่ม) — กันลูกค้าสั่งฟรี
+                                  const block = !sizeOn ? sizeOpenBlocker(items) : null;
+                                  if (block) { Swal.fire("ยังเปิดไม่ได้", block, "warning"); return; }
+                                  setRowsActive("basePrice", items, !sizeOn);
+                                }}
+                                className={`px-3 h-8 rounded-xl text-[11px] font-bold transition-all ${sizeOn ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-600"}`}
+                              >
+                                {sizeOn ? "เปิดรับขนาดนี้" : "ปิดรับขนาดนี้"}
+                              </button>
                            </div>
                            
                            <div className="p-3 space-y-2.5">
                               {items.sort((a,b) => a.svc.localeCompare(b.svc)).map(p => (
-                                 <div key={p.id} className="bg-slate-50/50 rounded-[1.8rem] p-4 flex items-center justify-between hover:bg-white hover:shadow-lg transition-all border border-transparent hover:border-blue-100 group/item">
+                                 <div key={p.id} className={`bg-slate-50/50 rounded-[1.8rem] p-4 flex items-center justify-between hover:bg-white hover:shadow-lg transition-all border border-transparent hover:border-blue-100 group/item ${p.active ? "" : "opacity-50"}`}>
                                     <div>
                                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-1">
                                           {p.svc === 'wash_only' ? 'ซักอย่างเดียว' : p.svc === 'dry_only' ? 'อบอย่างเดียว' : p.svc}
@@ -1991,8 +2137,23 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                 </div>
              </div>
 
+             {beddingPrices.length > 0 && (() => {
+                // ร้านเปิดบริการเครื่องนอนเมื่อมีแถวราคาที่ active
+                const bedOn = beddingPrices.some(bp => bp.active);
+                return (
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-xs text-slate-500">{bedOn ? "ลูกค้าร้านนี้เห็นแท็บซักเครื่องนอน" : "ร้านนี้ไม่เปิดบริการซักเครื่องนอน"}</span>
+                    <button
+                      onClick={() => setRowsActive("bedding", beddingPrices, !bedOn)}
+                      className={`px-3 h-8 rounded-xl text-[11px] font-bold ${bedOn ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-600"}`}
+                    >
+                      {bedOn ? "เปิดบริการ" : "ปิดบริการ"}
+                    </button>
+                  </div>
+                );
+             })()}
              {beddingPrices.length === 0 ? (
-                <p className="text-sm text-slate-400 px-1">ยังไม่มีข้อมูลราคา (รัน sql/migration_bedding.sql ก่อน)</p>
+                <p className="text-sm text-slate-400 px-1">ร้านนี้ยังไม่มีข้อมูลราคาเครื่องนอน</p>
              ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                    {beddingPrices.map(bp => (
@@ -2021,7 +2182,7 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                         <Settings size={20} />
                     </div>
                     <div>
-                        <h3 className="font-black text-slate-800 text-lg">ค่าบริการระบบ (Standard)</h3>
+                        <h3 className="font-black text-slate-800 text-lg">ค่าบริการระบบ (Standard) <span className="ml-1 align-middle px-2 py-0.5 rounded-lg bg-slate-100 text-[10px] font-bold text-slate-500">ใช้ทุกร้าน</span></h3>
                         <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Platform Service Fee</p>
                     </div>
                 </div>

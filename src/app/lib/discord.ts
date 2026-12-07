@@ -60,7 +60,7 @@ export async function sendDiscordNotification(type: string, data: any) {
 
         const isBooking = data.order_type === 'booking';
         const bookingInfo = isBooking && data.scheduled_date 
-          ? `\n🗓️ **จองวันรับบริการ:** ${new Date(data.scheduled_date).toLocaleDateString('th-TH', { 
+          ? `\n🗓️ **รอบรับผ้า:** ${new Date(data.scheduled_date).toLocaleDateString('th-TH', { 
               weekday: 'long', 
               day: 'numeric', 
               month: 'long',
@@ -72,9 +72,9 @@ export async function sendDiscordNotification(type: string, data: any) {
         const memberTag = isMember ? `\n**(💎 สมาชิก: ${data.membership_tier})**` : "";
 
         embed = {
-          title: isBooking ? "📅 มีคิวจองใหม่เข้ามา!" : "🆕 ออเดอร์ใหม่เข้ามา!",
+          title: isBooking ? "📅 มีคิวจองรอบใหม่เข้ามา!" : "🆕 ออเดอร์ใหม่เข้ามา!",
           color: isBooking ? 0x8B5CF6 : 0x1257FF,
-          description: `**Order:** ${data.order_number || `#${data.id.slice(0, 8)}`}\n**${deliveryMode}**${bookingInfo}`,
+          description: `**Order:** ${data.order_number || `#${data.id.slice(0, 8)}`}\n**ร้าน:** ${data.shop_name || "-"}\n**${deliveryMode}**${bookingInfo}`,
           fields: [
             { name: "👤 ข้อมูลลูกค้า", value: `**ชื่อ:** ${data.contact_name || "-"}\n**เบอร์:** ${data.contact_phone || "-"}${memberTag}`, inline: false },
             { 
@@ -92,6 +92,7 @@ export async function sendDiscordNotification(type: string, data: any) {
 
         if (slipUrl) embed.fields.push({ name: "📄 สลิปโอนเงิน", value: `[คลิกดูสลิป](${slipUrl})`, inline: true });
         if (basketPhotoUrl) embed.fields.push({ name: "🖼️ รูปตะกร้าผ้า", value: `[คลิกดูรูปตะกร้า](${basketPhotoUrl})`, inline: true });
+        else if (isBooking) embed.fields.push({ name: "🖼️ รูปตะกร้าผ้า", value: "ลูกค้าจะส่งในวันรับผ้า", inline: true });
         if (data.note) embed.fields.push({ name: "📝 หมายเหตุ", value: data.note, inline: false });
         break;
 
@@ -155,6 +156,18 @@ export async function sendDiscordNotification(type: string, data: any) {
             { name: "📞 เบอร์โทร", value: data.contact_phone || "-", inline: true },
             { name: "💬 ความคิดเห็น", value: data.comment || "-", inline: false },
           ],
+          timestamp: new Date().toISOString(),
+          footer: { text: "MASAKDI Admin System" },
+        };
+        break;
+
+      case "basket_photo":
+        embed = {
+          title: "📸 ลูกค้าส่งรูปตะกร้าแล้ว",
+          color: 0x1257ff,
+          description: `ออเดอร์ **${data.order_number || String(data.id).slice(0, 8)}**`,
+          fields: [{ name: "🏪 ร้าน", value: data.shop_name || "-", inline: true }],
+          image: data.basket_photo_url ? { url: data.basket_photo_url } : undefined,
           timestamp: new Date().toISOString(),
           footer: { text: "MASAKDI Admin System" },
         };

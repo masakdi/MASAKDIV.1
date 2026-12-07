@@ -1,0 +1,136 @@
+/* ===== ร้านแยกตามเขต + กติกาจองรอบ/ส่งรูปตะกร้า (ใช้ได้ทั้ง client และ server) ===== */
+
+import type { ShopStatus } from "./shopHours";
+
+export type Shop = {
+  id: string; // 'sut' | 'naklang'
+  name: string;
+  sort_order: number;
+  active: boolean;
+  open_time: string; // "HH:MM" หรือ "HH:MM:SS" จาก Postgres
+  close_time: string;
+  cutoff_minutes: number; // ปิดรับออเดอร์ก่อนเวลาปิดกี่นาที
+  pickup_time: string; // เวลาไรเดอร์ไปรับผ้าในวันรอบ
+  photo_cutoff_minutes: number; // ปิดรับรูปตะกร้าก่อนเวลารับกี่นาที
+};
+
+export type ShopWithStatus = Shop & { status: ShopStatus };
+
+const DAY_MS = 86_400_000;
+const BANGKOK_OFFSET_H = 7; // ไทยไม่มี DST
+
+/* "YYYY-MM-DD" ของวันนี้ตามเวลาไทย */
+export const bangkokToday = (now: Date = new Date()) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(now);
+
+const isoToUtcMidnight = (iso: string) => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10));
+
+export type BookableDate = { iso: string; dayOfWeek: number };
+
+/* วันที่จองรอบได้: พรุ่งนี้ถึงอีก 14 วัน (เวลาไทย) — Gold เลือกได้ทุกวัน คนทั่วไปเฉพาะวันรอบที่เปิด */
+export function bookableDates(activeDays: number[], isGold: boolean, now: Date = new Date()): BookableDate[] {
+  const base = isoToUtcMidnight(bangkokToday(now));
+  return Array.from({ length: 14 }, (_, i) => {
+    const d = new Date(base + (i + 1) * DAY_MS);
+    return { iso: d.toISOString().slice(0, 10), dayOfWeek: d.getUTCDay() };
+  }).filter((d) => isGold || activeDays.includes(d.dayOfWeek));
+}
+
+export type PhotoWindow = { opensAt: Date; closesAt: Date; state: "before" | "open" | "closed" };
+
+/* วันที่ไทย + เวลา "HH:MM[:SS]" → Date (UTC) */
+const bangkokDateTime = (iso: string, time: string) => {
+  const [h, m] = time.split(":").map(Number);
+  return new Date(isoToUtcMidnight(iso) + ((h || 0) - BANGKOK_OFFSET_H) * 3_600_000 + (m || 0) * 60_000);
+};
+
+/* ส่งรูปตะกร้าได้ตั้งแต่ 00:00 ของวันรับ ถึงก่อนเวลารับ photo_cutoff_minutes นาที */
+export function photoWindow(
+  scheduledDate: string,
+  shop: Pick<Shop, "pickup_time" | "photo_cutoff_minutes">,
+  now: Date = new Date(),
+): PhotoWindow {
+  const opensAt = bangkokDateTime(scheduledDate, "00:00");
+  const closesAt = new Date(
+    bangkokDateTime(scheduledDate, shop.pickup_time).getTime() - Number(shop.photo_cutoff_minutes || 0) * 60_000,
+  );
+  const t = now.getTime();
+  const state = t < opensAt.getTime() ? "before" : t < closesAt.getTime() ? "open" : "closed";
+  return { opensAt, closesAt, state };
+}
+
+/* ร้านจาก draft ใช้ต่อได้เฉพาะเมื่อยังเปิดอยู่ ไม่งั้นให้ลูกค้าเลือกใหม่ */
+export function pickRestorableShop(draftShopId: unknown, shops: Pick<Shop, "id" | "active">[]): string {
+  if (typeof draftShopId !== "string") return "";
+  return shops.some((s) => s.id === draftShopId && s.active) ? draftShopId : "";
+}
+
+/* Date → "HH:MM" เวลาไทย */
+export const thaiTime = (d: Date) =>
+  d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Bangkok" });
+
+/* "YYYY-MM-DD" → "วันจันทร์ที่ 7 ธันวาคม 2569" (ไม่ขึ้นกับ timezone เครื่อง) */
+export const thaiLongDate = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("th-TH", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+/* ===== ตรวจค่าตั้งร้านจากหน้าแอดมิน ===== */
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const hhmm = (v: unknown) => (typeof v === "string" ? v.slice(0, 5) : ""); // ตัด :SS ของ Postgres
+const intIn = (v: unknown, min: number, max: number) => Number.isInteger(Number(v)) && +v! >= min && +v! <= max;
+
+export type ShopSettings = Omit<Shop, "sort_order">;
+
+export function validateShopSettings(body: unknown): { ok: true; value: ShopSettings } | { ok: false; error: string } {
+  if (!body || typeof body !== "object") return { ok: false, error: "ข้อมูลไม่ถูกต้อง" };
+  const b = body as Record<string, unknown>;
+  const name = typeof b.name === "string" ? b.name.trim() : "";
+  const open_time = hhmm(b.open_time);
+  const close_time = hhmm(b.close_time);
+  const pickup_time = hhmm(b.pickup_time);
+
+  if (typeof b.id !== "string" || !b.id) return { ok: false, error: "ไม่พบรหัสร้าน" };
+  if (!name || name.length > 50) return { ok: false, error: "ชื่อร้านต้องมี 1-50 ตัวอักษร" };
+  if (![open_time, close_time, pickup_time].every((t) => TIME_RE.test(t)))
+    return { ok: false, error: "รูปแบบเวลาไม่ถูกต้อง (HH:MM)" };
+  if (open_time === close_time) return { ok: false, error: "เวลาเปิดและปิดต้องไม่เท่ากัน" };
+  if (!intIn(b.cutoff_minutes, 0, 180)) return { ok: false, error: "ปิดรับก่อนเวลาปิดได้ 0-180 นาที" };
+  if (!intIn(b.photo_cutoff_minutes, 0, 240)) return { ok: false, error: "ปิดรับรูปก่อนเวลารับได้ 0-240 นาที" };
+
+  return {
+    ok: true,
+    value: {
+      id: b.id,
+      name,
+      active: !!b.active,
+      open_time,
+      close_time,
+      cutoff_minutes: Number(b.cutoff_minutes),
+      pickup_time,
+      photo_cutoff_minutes: Number(b.photo_cutoff_minutes),
+    },
+  };
+}
+
+/* ป้ายแดงหน้าแอดมิน: ออเดอร์จองรอบที่ถึงวันรับ (หรือเลยมาแล้ว) แต่ลูกค้ายังไม่ส่งรูปตะกร้า */
+export function isMissingBasketPhoto(
+  o: { order_type?: string | null; status?: string | null; scheduled_date?: string | null; addons?: any },
+  today: string,
+): boolean {
+  return (
+    o.order_type === "booking" &&
+    ["pending", "accepted"].includes(o.status || "") &&
+    !!o.scheduled_date &&
+    o.scheduled_date <= today &&
+    !o.addons?.basket_photo_url
+  );
+}
+
+/* ขั้นตอนที่จะกลับไปตอน restore draft: ไม่มีร้านที่ใช้ได้ → เริ่มขั้นที่ 1 เสมอ (ราคาโหลดตามร้าน ถ้าไม่มีร้านขั้น 2-3 จะว่างเปล่า) */
+export const restoreStep = (draftStep: unknown, restoredShop: string): number =>
+  restoredShop && [1, 2, 3].includes(Number(draftStep)) ? Number(draftStep) : 1;

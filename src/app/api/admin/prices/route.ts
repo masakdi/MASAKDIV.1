@@ -7,12 +7,14 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const { data: basePrices, error: err1 } = await supaAdmin.from("laundry_base_prices").select("*").order("svc").order("size");
-  const { data: supplies, error: err2 } = await supaAdmin.from("laundry_supplies").select("*").order("key");
+  // ราคาแยกตามร้าน (ไม่ส่ง shop_id = มทส.) — platform fee ใช้ร่วมกันทุกร้าน
+  const shopId = new URL(req.url).searchParams.get("shop_id") || "sut";
+  const { data: basePrices, error: err1 } = await supaAdmin.from("laundry_base_prices").select("*").eq("shop_id", shopId).order("svc").order("size");
+  const { data: supplies, error: err2 } = await supaAdmin.from("laundry_supplies").select("*").eq("shop_id", shopId).order("key");
   const { data: platformFees, error: err3 } = await supaAdmin.from("platform_fees").select("*").eq("active", true);
 
   // ราคาเครื่องนอน — ถ้ายังไม่ได้รัน migration ให้ส่งรายการว่าง ไม่ให้หน้าบริการพัง
-  const { data: beddingPrices, error: err4 } = await supaAdmin.from("bedding_prices").select("*").order("sort_order");
+  const { data: beddingPrices, error: err4 } = await supaAdmin.from("bedding_prices").select("*").eq("shop_id", shopId).order("sort_order");
   if (err4) console.error("bedding_prices fetch failed:", err4);
 
   if (err1 || err2 || err3) {
@@ -38,12 +40,22 @@ export async function PATCH(req: Request) {
 
   if (!table) return NextResponse.json({ error: "invalid type" }, { status: 400 });
 
-  const payload =
-    type === "bedding"
-      ? { price: Number(updates?.price), updated_at: new Date().toISOString() }
-      : updates;
-  if (type === "bedding" && (!Number.isFinite(payload.price) || payload.price < 0)) {
-    return NextResponse.json({ error: "ราคาไม่ถูกต้อง" }, { status: 400 });
+  // ราคา/ขนาด/เครื่องนอน เปิด-ปิดได้ด้วย active — ห้ามย้ายแถวข้ามร้าน
+  const { shop_id: _ignored, ...safeUpdates } = updates || {};
+  if ("active" in safeUpdates && typeof safeUpdates.active !== "boolean") {
+    return NextResponse.json({ error: "active ต้องเป็น true/false" }, { status: 400 });
+  }
+  let payload: Record<string, unknown> = safeUpdates;
+  if (type === "bedding") {
+    const now = new Date().toISOString();
+    if (typeof safeUpdates.active === "boolean") payload = { active: safeUpdates.active, updated_at: now };
+    else {
+      const price = Number(updates?.price);
+      if (!Number.isFinite(price) || price < 0) {
+        return NextResponse.json({ error: "ราคาไม่ถูกต้อง" }, { status: 400 });
+      }
+      payload = { price, updated_at: now };
+    }
   }
 
   const { error } = await supaAdmin.from(table).update(payload).eq("id", id);
@@ -61,10 +73,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const { type, data } = await req.json();
+  const { type, shop_id, data } = await req.json();
   const table = type === "basePrice" ? "laundry_base_prices" : "laundry_supplies";
+  if (typeof shop_id !== "string" || !shop_id) {
+    return NextResponse.json({ error: "missing shop_id" }, { status: 400 });
+  }
+  // ทุกแถวใหม่ต้องเป็นของร้านที่แอดมินเลือกอยู่
+  const rows = (Array.isArray(data) ? data : [data]).map((r: any) => ({ ...r, shop_id }));
 
-  const { error } = await supaAdmin.from(table).insert(data);
+  const { error } = await supaAdmin.from(table).insert(rows);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

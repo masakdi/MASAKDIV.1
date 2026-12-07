@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { getBookingConfigs, toggleBookingDay, type BookingConfig } from "@/app/actions/booking";
 import { Calendar, Check, X, ShieldCheck, Clock, Settings2, ArrowLeft } from "lucide-react";
 import Swal from "sweetalert2";
-import ShopHoursEditor from "@/app/components/ShopHoursEditor";
+import type { Shop } from "@/app/lib/shops";
 
 const MASAKDI_BLUE = "#1257FF";
 const BLUE_GRADIENT_FROM = "from-[#1257FF]";
@@ -19,6 +19,14 @@ export default function BookingConfigPage() {
   const [password, setPassword] = useState("");
   const [configs, setConfigs] = useState<BookingConfig[]>([]);
   const [loading, setLoading] = useState(true);
+  // วันรอบแยกตามร้าน
+  const [shops, setShops] = useState<Shop[]>([]);
+  const [shopId, setShopId] = useState("sut");
+
+  useEffect(() => {
+    if (authOk) fetchConfigs(shopId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authOk, shopId]);
 
   useEffect(() => {
     const token = sessionStorage.getItem("admin_token");
@@ -33,7 +41,10 @@ export default function BookingConfigPage() {
       if (resp.ok) {
         sessionStorage.setItem("admin_token", inputPass);
         setAuthOk(true);
-        fetchConfigs();
+        fetch("/api/admin/shops", { headers: { "x-admin-token": inputPass } })
+          .then((r) => r.json())
+          .then((d) => setShops(d.shops || []))
+          .catch((e) => console.error("Failed to load shops", e));
       } else if (inputPass === password) {
         alert("รหัสผ่านไม่ถูกต้อง");
       }
@@ -42,10 +53,10 @@ export default function BookingConfigPage() {
     }
   };
 
-  const fetchConfigs = async () => {
+  const fetchConfigs = async (forShop: string = shopId) => {
     setLoading(true);
     try {
-      const data = await getBookingConfigs();
+      const data = await getBookingConfigs(forShop);
       setConfigs(data);
     } catch (error) {
       console.error("Failed to load configs", error);
@@ -56,11 +67,11 @@ export default function BookingConfigPage() {
 
   const handleToggle = async (dayOfWeek: number, currentActive: boolean) => {
     try {
-      await toggleBookingDay(dayOfWeek, !currentActive);
+      await toggleBookingDay(shopId, dayOfWeek, !currentActive);
       fetchConfigs();
       Swal.fire({
         title: "สำเร็จ",
-        text: `อัปเดตวัน${DAYS_TH[dayOfWeek]}เรียบร้อย`,
+        text: `อัปเดตวัน${DAYS_TH[dayOfWeek]} (${shops.find((s) => s.id === shopId)?.name ?? shopId}) เรียบร้อย`,
         icon: "success",
         timer: 1500,
         showConfirmButton: false
@@ -77,7 +88,7 @@ export default function BookingConfigPage() {
           <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4 bg-blue-50">
             <Calendar className="w-8 h-8 text-blue-600" />
           </div>
-          <h1 className="text-xl font-semibold mb-2">ตั้งค่าระบบจองล่วงหน้า</h1>
+          <h1 className="text-xl font-semibold mb-2">ตั้งค่าวันรอบ</h1>
           <p className="text-sm text-slate-500 mb-6">กรุณาระบุรหัสผ่านเพื่อเข้าใช้งาน</p>
           <input
             type="password"
@@ -111,22 +122,32 @@ export default function BookingConfigPage() {
             <div className="p-1.5 bg-blue-600 rounded-lg">
                 <Calendar className="w-5 h-5 text-white" />
             </div>
-            <h1 className="text-lg font-bold text-slate-900">จัดการวันจองล่วงหน้า</h1>
+            <h1 className="text-lg font-bold text-slate-900">จัดการวันรอบ</h1>
           </div>
         </div>
       </header>
 
       <main className="p-4 max-w-2xl mx-auto mt-4">
-        <div className="mb-6">
-          <ShopHoursEditor />
+        {/* เลือกร้าน — วันรอบของแต่ละร้านตั้งแยกกัน */}
+        <div className="mb-4 flex gap-2 overflow-x-auto">
+          {shops.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => setShopId(s.id)}
+              className={`px-4 h-10 rounded-2xl text-sm font-bold whitespace-nowrap transition-all ${
+                shopId === s.id ? "bg-blue-600 text-white shadow" : "bg-white text-slate-500 border border-slate-200"
+              }`}
+            >
+              {s.name}
+            </button>
+          ))}
         </div>
-
         <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-6 border-b border-slate-100 bg-slate-50/50">
             <h2 className="text-sm font-semibold flex items-center gap-2 text-slate-700">
-               <Settings2 className="w-4 h-4" /> เลือกวันที่อนุญาตให้ลูกค้าจอง
+               <Settings2 className="w-4 h-4" /> เลือกวันรอบรับผ้า
             </h2>
-            <p className="text-xs text-slate-500 mt-1">วันที่เปิดใช้งานจะปรากฏให้ลูกค้าเลือกในหน้าสั่งซื้อ</p>
+            <p className="text-xs text-slate-500 mt-1">วันที่เปิดจะเป็นรอบรับผ้าให้ลูกค้าเลือกในหน้าสั่งซัก (สมาชิก Gold เลือกนอกรอบได้)</p>
           </div>
 
           <div className="divide-y divide-slate-100">
@@ -147,7 +168,7 @@ export default function BookingConfigPage() {
                         วัน{dayName}
                       </p>
                       <p className="text-[11px] text-slate-400">
-                        {isActive ? "เปิดรับจองอยู่" : "ปิดรับจอง"}
+                        {isActive ? "เปิดรอบอยู่" : "ไม่มีรอบ"}
                       </p>
                     </div>
                   </div>
@@ -176,8 +197,8 @@ export default function BookingConfigPage() {
               <div>
                 <h3 className="text-sm font-bold text-blue-900">คำแนะนำ</h3>
                 <p className="text-xs text-blue-700 mt-1 leading-relaxed">
-                   การเปิดวันจองจะทำให้ลูกค้าในระบบสามารถเลือกวันที่คุณกำหนดในการจองคิวซักผ้าล่วงหน้าได้ 
-                   หากวันไหนงานเยอะ แนะนำให้ปิดชั่วคราวเพื่อป้องกันคิวล้นครับ
+                   วันที่เปิดจะเป็นรอบรับผ้าของร้านนี้ ลูกค้าต้องจองก่อนวันรับ และไรเดอร์เข้ารับตามเวลารับรอบที่ตั้งในหน้า บริการ
+                   หากวันไหนงานเยอะ แนะนำให้ปิดรอบชั่วคราวเพื่อป้องกันคิวล้นครับ
                 </p>
               </div>
            </div>
