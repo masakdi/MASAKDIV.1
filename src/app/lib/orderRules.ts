@@ -25,7 +25,7 @@ const fail = (status: number, error: string, message: string): RuleError => ({ s
 /* ตรวจตามลำดับ: ร้าน → เวลาทำการ → วันรอบ → เครื่องนอน → ตะกร้า → รูปตะกร้า */
 export function checkOrderRules(i: OrderRuleInput): RuleError | null {
   const { shop } = i;
-  if (!shop || !shop.active) return fail(400, "invalid_shop", "กรุณาเลือกเขตที่อยู่ใหม่");
+  if (!shop || !shop.active) return fail(400, "invalid_shop", "กรุณาเลือกพื้นที่บริการใหม่");
 
   // ทั้งสั่งด่วนและจองรอบ ต้องสั่งในเวลาทำการของร้าน
   const status = getShopStatus(shop, i.now);
