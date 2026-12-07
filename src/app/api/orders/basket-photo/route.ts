@@ -24,7 +24,7 @@ export async function POST(req: Request) {
 
     const { data: order } = await supa
       .from("orders")
-      .select("id, order_number, customer_id, order_type, status, scheduled_date, shop_id, addons")
+      .select("id, order_number, customer_id, order_type, status, scheduled_date, pickup_slot, shop_id, addons")
       .eq("id", order_id)
       .maybeSingle();
 

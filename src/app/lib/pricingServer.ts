@@ -101,6 +101,7 @@ export async function priceOrderOnServer(
     shop,
     orderType,
     scheduledDate: typeof body.scheduled_date === "string" ? body.scheduled_date : null,
+    pickupSlot: body.pickup_slot === "morning" || body.pickup_slot === "afternoon" ? body.pickup_slot : null,
     activeDays: (bc.data || []).map((r: any) => Number(r.day_of_week)),
     membershipTier,
     isBedding,

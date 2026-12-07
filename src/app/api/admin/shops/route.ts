@@ -32,7 +32,7 @@ export async function PUT(req: Request) {
     .from("shops")
     .update({ ...fields, updated_at: new Date().toISOString() })
     .eq("id", id)
-    .select("id, name, sort_order, active, open_time, close_time, cutoff_minutes, pickup_time, photo_cutoff_minutes")
+    .select("id, name, sort_order, active, open_time, close_time, cutoff_minutes, pickup_time, photo_cutoff_minutes, morning_enabled, morning_start, morning_end, afternoon_enabled, afternoon_start, afternoon_end")
     .maybeSingle();
 
   if (error) {
