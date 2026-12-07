@@ -2,7 +2,8 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { getBookingConfigs, toggleBookingDay, type BookingConfig } from "@/app/actions/booking";
+import { getBookingConfigs, type BookingConfig } from "@/app/actions/booking";
+import { toggleBookingDay } from "@/app/actions/bookingAdmin";
 import { Calendar, Check, X, ShieldCheck, Clock, Settings2, ArrowLeft } from "lucide-react";
 import Swal from "sweetalert2";
 import type { Shop } from "@/app/lib/shops";
@@ -67,7 +68,7 @@ export default function BookingConfigPage() {
 
   const handleToggle = async (dayOfWeek: number, currentActive: boolean) => {
     try {
-      await toggleBookingDay(shopId, dayOfWeek, !currentActive);
+      await toggleBookingDay(sessionStorage.getItem("admin_token") || "", shopId, dayOfWeek, !currentActive);
       fetchConfigs();
       Swal.fire({
         title: "สำเร็จ",
