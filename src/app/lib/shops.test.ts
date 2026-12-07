@@ -6,6 +6,7 @@ import {
   isMissingBasketPhoto,
   photoWindow,
   pickRestorableShop,
+  reconcileSlot,
   shopSlots,
   slotLabel,
   restoreStep,
@@ -155,4 +156,16 @@ test("validateShopSettings: ตรวจเวลารอบเช้า/บ่
   assert.equal(validateShopSettings({ ...ok, afternoon_start: "11:00" }).ok, false); // ซ้อนรอบเช้า
   assert.equal(validateShopSettings({ ...ok, morning_enabled: false, afternoon_enabled: false }).ok, false);
   assert.equal(validateShopSettings({ ...ok, morning_enabled: false, morning_start: "14:00", morning_end: "15:00" }).ok, true); // รอบที่ปิดไม่ต้องเรียงเวลา
+});
+
+test("reconcileSlot: รอบที่เลือกถูกปิด → ล้างค่าและแจ้งลูกค้า (ห้ามเปลี่ยนรอบให้เงียบ ๆ)", () => {
+  assert.deepEqual(reconcileSlot("morning", ["morning", "afternoon"]), { slot: "morning", lost: false });
+  assert.deepEqual(reconcileSlot("", ["afternoon"]), { slot: "afternoon", lost: false }); // ร้านมีรอบเดียว → เลือกให้
+  assert.deepEqual(reconcileSlot("", ["morning", "afternoon"]), { slot: "", lost: false });
+  assert.deepEqual(reconcileSlot("afternoon", ["morning"]), { slot: "", lost: true });
+});
+
+test("restoreStep: draft จองรอบที่ยังไม่มีรอบใช้ได้ → กลับขั้นที่ 1 ให้เลือกรอบ", () => {
+  assert.equal(restoreStep(3, "sut", true), 1);
+  assert.equal(restoreStep(3, "sut", false), 3);
 });

@@ -15,6 +15,7 @@ import {
   bookableDates,
   photoWindow,
   pickRestorableShop,
+  reconcileSlot,
   restoreStep,
   shopSlots,
   slotLabel,
@@ -451,7 +452,12 @@ export default function HomePage() {
               setShopId(restoredShop);
             }
             // ไม่มีร้านที่ใช้ได้ (draft ก่อนมีหลายร้าน / ร้านปิดไปแล้ว) → เริ่มขั้นที่ 1 ให้เลือกพื้นที่บริการใหม่
-            setCurrentStep(restoreStep(d.currentStep, restoredShop));
+            // draft จองรอบที่ยังไม่มีรอบใช้ได้ (ก่อนมีรอบเช้า/บ่าย หรือรอบถูกปิด) → ขั้นที่ 1 ให้เลือกรอบ
+            const restoredShopObj = shopList.find((x) => x.id === restoredShop);
+            const needsSlot =
+              d.orderType === "booking" &&
+              !(restoredShopObj && shopSlots(restoredShopObj).some((x) => x.slot === d.pickupSlot));
+            setCurrentStep(restoreStep(d.currentStep, restoredShop, needsSlot));
             if (d.nickname) setNickname(d.nickname);
             if (d.phone) setPhone(d.phone);
             if (d.address) setAddress(d.address);
@@ -567,10 +573,16 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shopId]);
 
-  // รอบที่เลือกถูกปิดไปแล้ว → ล้างค่า, ร้านเปิดรอบเดียว → เลือกให้เลย
+  // รอบที่เลือกถูกปิดไปแล้ว → ล้างค่า + แจ้งลูกค้า (ห้ามสลับไปอีกรอบเงียบ ๆ), ยังไม่เลือก + ร้านเปิดรอบเดียว → เลือกให้
   useEffect(() => {
     if (!shopId || slots.length === 0) return;
-    if (!slots.some((s) => s.slot === pickupSlot)) setPickupSlot(slots.length === 1 ? slots[0].slot : "");
+    const r = reconcileSlot(pickupSlot, slots.map((x) => x.slot));
+    if (r.slot !== pickupSlot) setPickupSlot(r.slot);
+    if (r.lost && orderType === "booking") {
+      setCurrentStep(1);
+      Swal.fire("รอบที่เลือกปิดรับแล้ว", "กรุณาเลือกช่วงเวลาเข้ารับใหม่", "warning");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shopId, slots, pickupSlot]);
 
   // ร้านใหม่ไม่รับขนาด/บริการที่เลือกไว้ → ล้างช่องนั้นให้เลือกใหม่, ไม่มีเครื่องนอน → กลับไปซักผ้า
@@ -727,6 +739,12 @@ export default function HomePage() {
         }
         if (!cur.status.isOpen) {
           await Swal.fire("ปิดรับออเดอร์", closedMessage(cur.status, cur.name), "warning");
+          return;
+        }
+        if (orderType === "booking" && !shopSlots(cur).some((x) => x.slot === pickupSlot)) {
+          await Swal.fire("รอบที่เลือกปิดรับแล้ว", "กรุณาเลือกช่วงเวลาเข้ารับใหม่", "warning");
+          setPickupSlot("");
+          setCurrentStep(1);
           return;
         }
       }

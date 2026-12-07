@@ -188,5 +188,17 @@ export function isMissingBasketPhoto(
 }
 
 /* ขั้นตอนที่จะกลับไปตอน restore draft: ไม่มีร้านที่ใช้ได้ → เริ่มขั้นที่ 1 เสมอ (ราคาโหลดตามร้าน ถ้าไม่มีร้านขั้น 2-3 จะว่างเปล่า) */
-export const restoreStep = (draftStep: unknown, restoredShop: string): number =>
-  restoredShop && [1, 2, 3].includes(Number(draftStep)) ? Number(draftStep) : 1;
+export const restoreStep = (draftStep: unknown, restoredShop: string, needsSlot = false): number =>
+  restoredShop && !needsSlot && [1, 2, 3].includes(Number(draftStep)) ? Number(draftStep) : 1;
+
+/* รอบที่ลูกค้าเลือกยังใช้ได้ไหม (ใช้ตอนรายการรอบของร้านเปลี่ยน)
+   ใช้ได้ → คงไว้ · ยังไม่ได้เลือก + ร้านมีรอบเดียว → เลือกให้
+   เลือกไว้แต่รอบถูกปิด → ล้าง + lost=true ให้หน้าเว็บแจ้งลูกค้า (ห้ามสลับไปอีกรอบเงียบ ๆ) */
+export function reconcileSlot(
+  current: PickupSlot | "",
+  available: PickupSlot[],
+): { slot: PickupSlot | ""; lost: boolean } {
+  if (current && available.includes(current)) return { slot: current, lost: false };
+  if (current) return { slot: "", lost: true };
+  return { slot: available.length === 1 ? available[0] : "", lost: false };
+}
