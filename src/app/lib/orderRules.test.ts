@@ -21,6 +21,12 @@ const sut: Shop = {
   pickup_time: "10:00",
   photo_cutoff_minutes: 30,
   sort_order: 1,
+  morning_enabled: true,
+  morning_start: "09:00",
+  morning_end: "12:00",
+  afternoon_enabled: true,
+  afternoon_start: "13:00:00",
+  afternoon_end: "17:00",
 };
 const OPEN = new Date("2026-12-06T05:00:00Z"); // 12:00 อา. (ไทย)
 const CLOSED = new Date("2026-12-06T14:00:00Z"); // 21:00 อา. (ไทย)
@@ -42,6 +48,7 @@ const base: OrderRuleInput = {
   baskets: [basketS],
   basePrices: rows,
   basketPhotoUrl: "x",
+  pickupSlot: "morning",
   now: OPEN,
 };
 const run = (over: Partial<OrderRuleInput>) => checkOrderRules({ ...base, ...over });
@@ -167,4 +174,23 @@ test("clientSubmitBlocker: draft ที่ restore มากับวันท�
 test("clientSubmitBlocker: ยังไม่แนบสลิป → missing_slip, ครบแล้ว → null", () => {
   assert.equal(clientSubmitBlocker({ ...base, hasSlip: false })?.error, "missing_slip");
   assert.equal(clientSubmitBlocker({ ...base, hasSlip: true }), null);
+});
+
+/* ===== รอบเช้า / รอบบ่าย ===== */
+test("จองรอบต้องเลือกรอบที่ร้านเปิด, สั่งด่วนไม่สนใจรอบ", () => {
+  const booking = { orderType: "booking" as const, scheduledDate: "2026-12-07", basketPhotoUrl: null };
+  assert.deepEqual(pick(run({ ...booking, pickupSlot: null })), { status: 400, error: "invalid_pickup_slot" });
+  assert.deepEqual(pick(run({ ...booking, pickupSlot: "afternoon", shop: { ...sut, afternoon_enabled: false } })), {
+    status: 400,
+    error: "invalid_pickup_slot",
+  });
+  assert.equal(run({ ...booking, pickupSlot: "afternoon" }), null);
+  assert.equal(run({ pickupSlot: null }), null);
+});
+
+test("ส่งรูป: ออเดอร์รอบบ่ายส่งได้ถึง 12:30", () => {
+  const afternoon = { ...photoBase.order!, pickup_slot: "afternoon" };
+  const shop = { ...photoBase.shop!, afternoon_start: "13:00", morning_start: "09:00" };
+  assert.equal(photo({ order: afternoon, shop, now: new Date("2026-12-07T05:00:00Z") }), null); // 12:00 ไทย
+  assert.equal(photo({ order: afternoon, shop, now: new Date("2026-12-07T05:30:00Z") })?.error, "photo_window_closed");
 });

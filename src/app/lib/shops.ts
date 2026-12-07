@@ -10,9 +10,39 @@ export type Shop = {
   open_time: string; // "HH:MM" หรือ "HH:MM:SS" จาก Postgres
   close_time: string;
   cutoff_minutes: number; // ปิดรับออเดอร์ก่อนเวลาปิดกี่นาที
-  pickup_time: string; // เวลาไรเดอร์ไปรับผ้าในวันรอบ
-  photo_cutoff_minutes: number; // ปิดรับรูปตะกร้าก่อนเวลารับกี่นาที
+  pickup_time: string; // (เดิม) เวลารับเดียว — ใช้กับออเดอร์จองเก่าที่ยังไม่มีรอบเท่านั้น
+  photo_cutoff_minutes: number; // ปิดรับรูปตะกร้าก่อนรอบเริ่มกี่นาที
+  // รอบเช้า / รอบบ่าย (ใช้กับทุกวันรอบของร้าน)
+  morning_enabled: boolean;
+  morning_start: string;
+  morning_end: string;
+  afternoon_enabled: boolean;
+  afternoon_start: string;
+  afternoon_end: string;
 };
+
+export type PickupSlot = "morning" | "afternoon";
+export const SLOT_NAMES: Record<PickupSlot, string> = { morning: "รอบเช้า", afternoon: "รอบบ่าย" };
+
+type SlotFields = Pick<
+  Shop,
+  "morning_enabled" | "morning_start" | "morning_end" | "afternoon_enabled" | "afternoon_start" | "afternoon_end"
+>;
+
+/* "รอบเช้า 09:00–12:00" */
+export const slotLabel = (shop: Partial<SlotFields>, slot: PickupSlot) =>
+  `${SLOT_NAMES[slot]} ${String(shop[`${slot}_start`] ?? "").slice(0, 5)}–${String(shop[`${slot}_end`] ?? "").slice(0, 5)}`;
+
+/* รอบที่ร้านเปิดอยู่ (เรียงเช้า → บ่าย) */
+export const shopSlots = (shop: SlotFields) =>
+  (["morning", "afternoon"] as const)
+    .filter((slot) => shop[`${slot}_enabled`])
+    .map((slot) => ({
+      slot,
+      start: String(shop[`${slot}_start`]).slice(0, 5),
+      end: String(shop[`${slot}_end`]).slice(0, 5),
+      label: slotLabel(shop, slot),
+    }));
 
 export type ShopWithStatus = Shop & { status: ShopStatus };
 
@@ -44,15 +74,21 @@ const bangkokDateTime = (iso: string, time: string) => {
   return new Date(isoToUtcMidnight(iso) + ((h || 0) - BANGKOK_OFFSET_H) * 3_600_000 + (m || 0) * 60_000);
 };
 
-/* ส่งรูปตะกร้าได้ตั้งแต่ 00:00 ของวันรับ ถึงก่อนเวลารับ photo_cutoff_minutes นาที */
+export type PhotoWindowShop = Pick<Shop, "pickup_time" | "photo_cutoff_minutes"> &
+  Partial<Pick<Shop, "morning_start" | "afternoon_start">>;
+
+/* ส่งรูปตะกร้าได้ตั้งแต่ 00:00 ของวันรับ ถึงก่อนรอบที่เลือกเริ่ม photo_cutoff_minutes นาที
+   ออเดอร์จองเก่าที่ยังไม่มีรอบ → ใช้ pickup_time เดิม */
 export function photoWindow(
   scheduledDate: string,
-  shop: Pick<Shop, "pickup_time" | "photo_cutoff_minutes">,
+  shop: PhotoWindowShop,
   now: Date = new Date(),
+  slot: PickupSlot | null = null,
 ): PhotoWindow {
+  const start = (slot && shop[`${slot}_start`]) || shop.pickup_time;
   const opensAt = bangkokDateTime(scheduledDate, "00:00");
   const closesAt = new Date(
-    bangkokDateTime(scheduledDate, shop.pickup_time).getTime() - Number(shop.photo_cutoff_minutes || 0) * 60_000,
+    bangkokDateTime(scheduledDate, start).getTime() - Number(shop.photo_cutoff_minutes || 0) * 60_000,
   );
   const t = now.getTime();
   const state = t < opensAt.getTime() ? "before" : t < closesAt.getTime() ? "open" : "closed";
@@ -102,6 +138,25 @@ export function validateShopSettings(body: unknown): { ok: true; value: ShopSett
   if (!intIn(b.cutoff_minutes, 0, 180)) return { ok: false, error: "ปิดรับก่อนเวลาปิดได้ 0-180 นาที" };
   if (!intIn(b.photo_cutoff_minutes, 0, 240)) return { ok: false, error: "ปิดรับรูปก่อนเวลารับได้ 0-240 นาที" };
 
+  // รอบเช้า / รอบบ่าย
+  const slot = {
+    morning_enabled: !!b.morning_enabled,
+    morning_start: hhmm(b.morning_start),
+    morning_end: hhmm(b.morning_end),
+    afternoon_enabled: !!b.afternoon_enabled,
+    afternoon_start: hhmm(b.afternoon_start),
+    afternoon_end: hhmm(b.afternoon_end),
+  };
+  if (![slot.morning_start, slot.morning_end, slot.afternoon_start, slot.afternoon_end].every((t) => TIME_RE.test(t)))
+    return { ok: false, error: "รูปแบบเวลารอบไม่ถูกต้อง (HH:MM)" };
+  if (!slot.morning_enabled && !slot.afternoon_enabled) return { ok: false, error: "ต้องเปิดอย่างน้อย 1 รอบ" };
+  if (slot.morning_enabled && slot.morning_start >= slot.morning_end)
+    return { ok: false, error: "รอบเช้า: เวลาเริ่มต้องก่อนเวลาสิ้นสุด" };
+  if (slot.afternoon_enabled && slot.afternoon_start >= slot.afternoon_end)
+    return { ok: false, error: "รอบบ่าย: เวลาเริ่มต้องก่อนเวลาสิ้นสุด" };
+  if (slot.morning_enabled && slot.afternoon_enabled && slot.morning_end > slot.afternoon_start)
+    return { ok: false, error: "รอบเช้าต้องจบก่อนรอบบ่ายเริ่ม" };
+
   return {
     ok: true,
     value: {
@@ -113,6 +168,7 @@ export function validateShopSettings(body: unknown): { ok: true; value: ShopSett
       cutoff_minutes: Number(b.cutoff_minutes),
       pickup_time,
       photo_cutoff_minutes: Number(b.photo_cutoff_minutes),
+      ...slot,
     },
   };
 }
