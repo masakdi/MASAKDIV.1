@@ -433,7 +433,7 @@ export default function HomePage() {
               restoringShopRef.current = true;
               setShopId(restoredShop);
             }
-            // ไม่มีร้านที่ใช้ได้ (draft ก่อนมีหลายร้าน / ร้านปิดไปแล้ว) → เริ่มขั้นที่ 1 ให้เลือกเขตใหม่
+            // ไม่มีร้านที่ใช้ได้ (draft ก่อนมีหลายร้าน / ร้านปิดไปแล้ว) → เริ่มขั้นที่ 1 ให้เลือกพื้นที่บริการใหม่
             setCurrentStep(restoreStep(d.currentStep, restoredShop));
             if (d.nickname) setNickname(d.nickname);
             if (d.phone) setPhone(d.phone);
@@ -691,7 +691,7 @@ export default function HomePage() {
         setShops(list);
         const cur = list.find((s) => s.id === shopId);
         if (!cur) {
-          await Swal.fire("แจ้งเตือน", "เขตที่เลือกปิดให้บริการชั่วคราว กรุณาเลือกเขตใหม่", "warning");
+          await Swal.fire("แจ้งเตือน", "พื้นที่บริการที่เลือกปิดชั่วคราว กรุณาเลือกพื้นที่ใหม่", "warning");
           setShopId("");
           setCurrentStep(1);
           return;
@@ -854,38 +854,7 @@ export default function HomePage() {
               noValidate
               className="space-y-6"
             >
-              {/* เลือกเขต (บังคับ) — ราคา บริการ และเวลาของแต่ละเขตต่างกัน */}
-              <div className="space-y-2">
-                <label htmlFor="shop" className="block text-sm font-bold text-slate-700 tracking-tight">
-                  เลือกเขตที่อยู่ <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <select
-                    id="shop"
-                    value={shopId}
-                    onChange={(e) => setShopId(e.target.value)}
-                    className={`w-full h-11 appearance-none rounded-xl bg-white pl-4 pr-10 text-[15px] ring-1 focus:outline-none focus:ring-[color:var(--tint)]/40 ${
-                      shopId ? "ring-slate-200/60 text-slate-900" : "ring-[color:var(--tint)]/50 text-slate-400"
-                    }`}
-                  >
-                    <option value="">-- กรุณาเลือก --</option>
-                    {shops.map((s) => (
-                      <option key={s.id} value={s.id} className="text-slate-900">
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                </div>
-                {shop && shopStatus && (
-                  <p className="text-xs text-slate-500">
-                    เปิดรับ {shopStatus.openLabel}–{shopStatus.lastOrderLabel} น. · รอบรับผ้า{" "}
-                    {String(shop.pickup_time).slice(0, 5)} น.
-                  </p>
-                )}
-              </div>
-
-              <fieldset disabled={formLocked} className={`space-y-4 ${lockedCls}`}>
+              <fieldset disabled={shopClosed} className={`space-y-4 ${shopClosed ? LOCKED : ""}`}>
                 <input
                   id="nickname"
                   value={nickname}
@@ -918,7 +887,40 @@ export default function HomePage() {
                 {errors.phone && (
                   <p className="text-xs text-rose-600">{errors.phone}</p>
                 )}
+              </fieldset>
 
+              {/* เลือกพื้นที่บริการ (บังคับ) — ราคา บริการ และเวลาของแต่ละพื้นที่ต่างกัน / อยู่นอก fieldset ให้เปลี่ยนได้เสมอ */}
+              <div className="space-y-2">
+                <label htmlFor="shop" className="block text-sm font-bold text-slate-700 tracking-tight">
+                  เลือกพื้นที่บริการ <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <select
+                    id="shop"
+                    value={shopId}
+                    onChange={(e) => setShopId(e.target.value)}
+                    className={`w-full h-11 appearance-none rounded-xl bg-white pl-4 pr-10 text-[15px] ring-1 focus:outline-none focus:ring-[color:var(--tint)]/40 ${
+                      shopId ? "ring-slate-200/60 text-slate-900" : "ring-[color:var(--tint)]/50 text-slate-400"
+                    }`}
+                  >
+                    <option value="">-- กรุณาเลือก --</option>
+                    {shops.map((s) => (
+                      <option key={s.id} value={s.id} className="text-slate-900">
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                </div>
+                {shop && shopStatus && (
+                  <p className="text-xs text-slate-500">
+                    เปิดรับ {shopStatus.openLabel}–{shopStatus.lastOrderLabel} น. · รอบรับผ้า{" "}
+                    {String(shop.pickup_time).slice(0, 5)} น.
+                  </p>
+                )}
+              </div>
+
+              <fieldset disabled={shopClosed} className={`space-y-4 ${shopClosed ? LOCKED : ""}`}>
                 <textarea
                   id="address"
                   value={address}
@@ -951,7 +953,10 @@ export default function HomePage() {
               {/* รูปแบบการสั่ง: สั่งด่วน / จองรอบ */}
               <fieldset disabled={formLocked} className={`pt-2 border-t border-slate-100/60 ${lockedCls}`}>
                 <div className="space-y-3 pt-2">
-                  <p className="text-sm font-bold text-slate-700 tracking-tight">รูปแบบการสั่ง</p>
+                  <p className="text-sm font-bold text-slate-700 tracking-tight">
+                    รูปแบบการสั่ง
+                    {!shopId && <span className="ml-1 text-xs font-medium text-slate-400">(เลือกพื้นที่บริการก่อน)</span>}
+                  </p>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -1019,7 +1024,7 @@ export default function HomePage() {
               </fieldset>
 
               {/* Delivery Selection */}
-              <fieldset disabled={formLocked} className={`space-y-6 ${lockedCls}`}>
+              <fieldset disabled={shopClosed} className={`space-y-6 ${shopClosed ? LOCKED : ""}`}>
               <div className="pt-2 border-t border-slate-100/60">
                 <div className="space-y-3 pt-2">
                   <p className="text-sm font-bold text-slate-700 tracking-tight">เลือกวิธีรับ–ส่งผ้า</p>
@@ -1123,7 +1128,7 @@ export default function HomePage() {
                     }`}
                   >
                     {!shopId
-                      ? "เลือกเขตที่อยู่ก่อน"
+                      ? "เลือกพื้นที่บริการก่อน"
                       : shopClosed
                         ? "ร้านปิดรับออเดอร์"
                         : "ถัดไป"}
