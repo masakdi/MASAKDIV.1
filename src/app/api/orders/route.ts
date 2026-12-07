@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { sendDiscordNotification } from "@/app/lib/discord";
 import { priceOrderOnServer } from "@/app/lib/pricingServer";
+import { slotLabel } from "@/app/lib/shops";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -95,6 +96,7 @@ export async function POST(req: Request) {
       contact_phone: body.contact_phone?.replace(/\D/g, ""),
       order_type: body.order_type === "booking" ? "booking" : "normal",
       scheduled_date: body.order_type === "booking" ? body.scheduled_date : null,
+      pickup_slot: body.order_type === "booking" ? body.pickup_slot : null, // ตรวจแล้วใน checkOrderRules
       shop_id: priced.shop.id,
       wash_price: pricing.summary.wash,
       dry_price: pricing.summary.dry,
@@ -171,6 +173,7 @@ export async function POST(req: Request) {
           total, 
           membership_tier: membershipTier,
           shop_name: (fullOrder as any).shop?.name || priced.shop.name,
+          pickup_slot_label: payload.pickup_slot ? slotLabel(priced.shop, payload.pickup_slot) : null,
           wash_price: payload.wash_price,
           dry_price: payload.dry_price
         });

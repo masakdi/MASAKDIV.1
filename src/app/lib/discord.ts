@@ -65,7 +65,7 @@ export async function sendDiscordNotification(type: string, data: any) {
               day: 'numeric', 
               month: 'long',
               year: 'numeric' 
-            })}` 
+            })}${data.pickup_slot_label ? ` · ${data.pickup_slot_label}` : ""}` 
           : "";
 
         const isMember = data.membership_tier && data.membership_tier !== "verified_user";

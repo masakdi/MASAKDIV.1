@@ -15,7 +15,12 @@ import {
   bookableDates,
   photoWindow,
   pickRestorableShop,
+  reconcileSlot,
   restoreStep,
+  shopSlots,
+  slotLabel,
+  SLOT_NAMES,
+  type PickupSlot,
   thaiLongDate,
   thaiTime,
   type ShopWithStatus,
@@ -69,6 +74,14 @@ import {
 import { clientSubmitBlocker } from "./lib/orderRules";
 
 /* ===== Constants ===== */
+const EMPTY_SLOTS = {
+  morning_enabled: false,
+  morning_start: "",
+  morning_end: "",
+  afternoon_enabled: false,
+  afternoon_start: "",
+  afternoon_end: "",
+};
 const BAD_WORDS = [/ควย/i, /เหี้ย/i, /สัส/i, /fuck/i, /shit/i];
 const MAX_IMG = 5 * 1024 * 1024;
 
@@ -156,6 +169,7 @@ export default function HomePage() {
   const [consent, setConsent] = useState(false);
   const [orderType, setOrderType] = useState<"normal" | "booking">("normal");
   const [scheduledDate, setScheduledDate] = useState<string>("");
+  const [pickupSlot, setPickupSlot] = useState<PickupSlot | "">(""); // รอบเช้า/บ่าย ของการจองรอบ
   const [bookingConfigs, setBookingConfigs] = useState<
     { day_of_week: number }[]
   >([]);
@@ -221,13 +235,16 @@ export default function HomePage() {
       };
     });
   }, [mounted, bookingConfigs, isGold, clock]);
+  // รอบเช้า/บ่ายที่ร้านนี้เปิด — รอบที่เลือกต้องยังเปิดอยู่
+  const slots = useMemo(() => (shopId ? shopSlots(shops.find((s) => s.id === shopId) ?? EMPTY_SLOTS) : []), [shops, shopId]);
+  const slotOk = slots.some((s) => s.slot === pickupSlot);
   // วันที่เลือกไว้อาจหลุดรอบไปแล้ว (เลยเที่ยงคืน / draft เก่า) → ต้องเลือกใหม่
   const scheduledOk = bookingDays.some((d) => d.iso === scheduledDate);
 
   const canGoToStep2 = !!(
     shopId &&
     address.trim() &&
-    (orderType === "normal" || scheduledOk)
+    (orderType === "normal" || (scheduledOk && slotOk))
   );
   const isBedding = serviceCategory === "bedding";
   // จำนวน "ตะกร้า" สำหรับคิดค่าส่ง: เครื่องนอนนับ 1 รายการ = 1 ตะกร้า
@@ -249,7 +266,7 @@ export default function HomePage() {
   const LOCKED = "opacity-40 pointer-events-none select-none";
   const formLocked = shopClosed || !shopId;
   const lockedCls = formLocked ? LOCKED : "";
-  const pickupLabel = shop ? String(shop.pickup_time).slice(0, 5) : "";
+  const chosenSlotLabel = shop && pickupSlot ? slotLabel(shop, pickupSlot) : "";
   // จองรอบ: แนบแค่สลิป รูปตะกร้าส่งทีหลังในวันรับผ้า
   // ปุ่ม "สั่งเลย" ใช้กติกาเดียวกับ server (ร้าน/เวลา/วันรอบ/ขนาดที่รับ/รูป/สลิป)
   // กัน draft ที่ restore มาข้ามขั้น แล้วลูกค้าโอนเงินก่อนค่อยโดนปฏิเสธ
@@ -259,6 +276,7 @@ export default function HomePage() {
         shop,
         orderType,
         scheduledDate: orderType === "booking" ? scheduledDate : null,
+        pickupSlot: orderType === "booking" && pickupSlot ? pickupSlot : null,
         activeDays: bookingConfigs.map((c) => c.day_of_week),
         membershipTier,
         isBedding,
@@ -269,7 +287,7 @@ export default function HomePage() {
         now: new Date(clock),
         hasSlip: !!slip,
       }),
-    [shop, orderType, scheduledDate, bookingConfigs, membershipTier, isBedding, hasBedding, baskets, basePrices, basketPhoto, clock, slip],
+    [shop, orderType, scheduledDate, pickupSlot, bookingConfigs, membershipTier, isBedding, hasBedding, baskets, basePrices, basketPhoto, clock, slip],
   );
   const canSubmit = itemCount > 0 && !submitBlocker;
   // เหตุผลที่กดสั่งไม่ได้ (ยกเว้นสลิป/รูปที่เห็นชัดจากช่องอัปโหลดอยู่แล้ว)
@@ -434,7 +452,12 @@ export default function HomePage() {
               setShopId(restoredShop);
             }
             // ไม่มีร้านที่ใช้ได้ (draft ก่อนมีหลายร้าน / ร้านปิดไปแล้ว) → เริ่มขั้นที่ 1 ให้เลือกพื้นที่บริการใหม่
-            setCurrentStep(restoreStep(d.currentStep, restoredShop));
+            // draft จองรอบที่ยังไม่มีรอบใช้ได้ (ก่อนมีรอบเช้า/บ่าย หรือรอบถูกปิด) → ขั้นที่ 1 ให้เลือกรอบ
+            const restoredShopObj = shopList.find((x) => x.id === restoredShop);
+            const needsSlot =
+              d.orderType === "booking" &&
+              !(restoredShopObj && shopSlots(restoredShopObj).some((x) => x.slot === d.pickupSlot));
+            setCurrentStep(restoreStep(d.currentStep, restoredShop, needsSlot));
             if (d.nickname) setNickname(d.nickname);
             if (d.phone) setPhone(d.phone);
             if (d.address) setAddress(d.address);
@@ -448,6 +471,7 @@ export default function HomePage() {
             // ไม่คืนค่าวันจองที่ผ่านไปแล้ว (server จะไม่รับ)
             const todayTH = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
             if (d.scheduledDate && d.scheduledDate > todayTH) setScheduledDate(d.scheduledDate);
+            if (d.pickupSlot === "morning" || d.pickupSlot === "afternoon") setPickupSlot(d.pickupSlot);
             if (d.googleMapLink) setGoogleMapLink(d.googleMapLink);
           } catch (e) {
             console.error("Restore draft error", e);
@@ -508,6 +532,7 @@ export default function HomePage() {
         serviceCategory,
         bedding,
         shopId,
+        pickupSlot,
       };
       localStorage.setItem("order_draft", JSON.stringify(draft));
     }, 1000);
@@ -528,6 +553,7 @@ export default function HomePage() {
     serviceCategory,
     bedding,
     shopId,
+    pickupSlot,
   ]);
 
   // กันหน้าว่าง: ขั้น 2-3 ต้องมีร้านเสมอ (ราคาโหลดตามร้าน)
@@ -540,9 +566,24 @@ export default function HomePage() {
     if (!shopId) return;
     reloadPricing(shopId);
     if (restoringShopRef.current) restoringShopRef.current = false;
-    else setScheduledDate("");
+    else {
+      setScheduledDate("");
+      setPickupSlot("");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shopId]);
+
+  // รอบที่เลือกถูกปิดไปแล้ว → ล้างค่า + แจ้งลูกค้า (ห้ามสลับไปอีกรอบเงียบ ๆ), ยังไม่เลือก + ร้านเปิดรอบเดียว → เลือกให้
+  useEffect(() => {
+    if (!shopId || slots.length === 0) return;
+    const r = reconcileSlot(pickupSlot, slots.map((x) => x.slot));
+    if (r.slot !== pickupSlot) setPickupSlot(r.slot);
+    if (r.lost && orderType === "booking") {
+      setCurrentStep(1);
+      Swal.fire("รอบที่เลือกปิดรับแล้ว", "กรุณาเลือกช่วงเวลาเข้ารับใหม่", "warning");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shopId, slots, pickupSlot]);
 
   // ร้านใหม่ไม่รับขนาด/บริการที่เลือกไว้ → ล้างช่องนั้นให้เลือกใหม่, ไม่มีเครื่องนอน → กลับไปซักผ้า
   useEffect(() => {
@@ -700,6 +741,12 @@ export default function HomePage() {
           await Swal.fire("ปิดรับออเดอร์", closedMessage(cur.status, cur.name), "warning");
           return;
         }
+        if (orderType === "booking" && !shopSlots(cur).some((x) => x.slot === pickupSlot)) {
+          await Swal.fire("รอบที่เลือกปิดรับแล้ว", "กรุณาเลือกช่วงเวลาเข้ารับใหม่", "warning");
+          setPickupSlot("");
+          setCurrentStep(1);
+          return;
+        }
       }
 
       // จองรอบ: ไม่อัปโหลดรูปตะกร้าตอนสั่ง (ลูกค้าส่งทีหลังในหน้าประวัติออเดอร์)
@@ -744,6 +791,7 @@ export default function HomePage() {
           : { baskets, basket_photo_url: basketUrl },
         order_type: orderType,
         scheduled_date: orderType === "booking" ? scheduledDate : null,
+        pickup_slot: orderType === "booking" ? pickupSlot || null : null,
         shop_id: shopId,
       };
       const res = await fetch("/api/orders", {
@@ -914,8 +962,8 @@ export default function HomePage() {
                 </div>
                 {shop && shopStatus && (
                   <p className="text-xs text-slate-500">
-                    เปิดรับ {shopStatus.openLabel}–{shopStatus.lastOrderLabel} น. · รอบรับผ้า{" "}
-                    {String(shop.pickup_time).slice(0, 5)} น.
+                    เปิดรับ {shopStatus.openLabel}–{shopStatus.lastOrderLabel} น.
+                    {slots.length > 0 && <> · {slots.map((x) => x.label).join(" / ")} น.</>}
                   </p>
                 )}
               </div>
@@ -963,6 +1011,7 @@ export default function HomePage() {
                       onClick={() => {
                         setOrderType("normal");
                         setScheduledDate("");
+                        setPickupSlot("");
                       }}
                       className={`h-11 rounded-xl text-sm font-bold transition-all ${
                         orderType === "normal"
@@ -1013,9 +1062,34 @@ export default function HomePage() {
                             >
                               <span className="text-[10px] font-bold uppercase">{d.dayName}</span>
                               <span className="text-lg font-black leading-tight">{d.dayNum}</span>
-                              <span className="text-[10px] font-medium opacity-80">รับ {pickupLabel}</span>
                             </button>
                           ))}
+                        </div>
+                      )}
+
+                      {/* รอบเช้า / รอบบ่าย — ไรเดอร์เข้ารับภายในช่วงเวลาที่เลือก */}
+                      {bookingDays.length > 0 && slots.length > 0 && (
+                        <div className="mt-3 space-y-2">
+                          <p className="text-[11px] font-medium text-slate-500">เลือกช่วงเวลาเข้ารับ</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            {slots.map((x) => (
+                              <button
+                                key={x.slot}
+                                type="button"
+                                onClick={() => setPickupSlot(x.slot)}
+                                className={`h-14 rounded-xl border flex flex-col items-center justify-center transition-all ${
+                                  pickupSlot === x.slot
+                                    ? "bg-[color:var(--tint)] border-[color:var(--tint)] text-white shadow-sm"
+                                    : "bg-white border-slate-200 text-slate-700"
+                                }`}
+                              >
+                                <span className="text-sm font-bold">{SLOT_NAMES[x.slot]}</span>
+                                <span className="text-[11px] font-medium opacity-80">
+                                  {x.start}–{x.end} น.
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1506,7 +1580,7 @@ export default function HomePage() {
                           )}
                           {orderType === "booking" && scheduledDate && (
                             <p className="text-xs text-zinc-500 font-bold">
-                              รอบรับผ้า: {thaiLongDate(scheduledDate)} · {pickupLabel} น.
+                              รอบรับผ้า: {thaiLongDate(scheduledDate)} · {chosenSlotLabel} น.
                             </p>
                           )}
                         </div>
@@ -2060,8 +2134,8 @@ export default function HomePage() {
                             ส่งรูปตะกร้าผ้าได้ที่หน้า <b>&quot;ประวัติออเดอร์&quot;</b> ตั้งแต่ 00:00 ของ
                             {scheduledDate ? thaiLongDate(scheduledDate) : "วันรับผ้า"} ถึง{" "}
                             {shop && scheduledDate
-                              ? thaiTime(photoWindow(scheduledDate, shop).closesAt)
-                              : pickupLabel}{" "}
+                              ? thaiTime(photoWindow(scheduledDate, shop, undefined, pickupSlot || null).closesAt)
+                              : ""}{" "}
                             น.
                           </p>
                         </div>

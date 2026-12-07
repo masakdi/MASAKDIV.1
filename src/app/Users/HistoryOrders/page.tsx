@@ -5,7 +5,7 @@ import { Star } from "lucide-react";
 import Swal from "sweetalert2";
 import { supa, BUCKET_BASKETS } from "@/app/lib/supabaseClient";
 import { describeBedding, isBeddingOrder } from "@/app/lib/bedding";
-import { photoWindow, thaiLongDate, thaiTime, type Shop } from "@/app/lib/shops";
+import { photoWindow, slotLabel, thaiLongDate, thaiTime, type PickupSlot, type Shop } from "@/app/lib/shops";
 // ถ้าต้องการ toast แนะนำติดตั้ง react-hot-toast (ไม่บังคับ)
 // import { toast } from "react-hot-toast";
 
@@ -34,8 +34,20 @@ type OrderItem = {
   addons?: { baskets?: Basket[]; service?: string; bedding?: any; basket_photo_url?: string | null } | null;
   order_type?: "normal" | "booking" | null;
   scheduled_date?: string | null;
+  pickup_slot?: PickupSlot | null;
   shop_id?: string | null;
-  shop?: Pick<Shop, "name" | "pickup_time" | "photo_cutoff_minutes"> | null;
+  shop?: Pick<
+    Shop,
+    | "name"
+    | "pickup_time"
+    | "photo_cutoff_minutes"
+    | "morning_enabled"
+    | "morning_start"
+    | "morning_end"
+    | "afternoon_enabled"
+    | "afternoon_start"
+    | "afternoon_end"
+  > | null;
   note?: string | null;
   review?: Review | null;
 };
@@ -530,7 +542,7 @@ export default function HistoryOrders() {
                     o.shop &&
                     (o.status === "pending" || o.status === "accepted") &&
                     (() => {
-                      const w = photoWindow(o.scheduled_date, o.shop, new Date(now));
+                      const w = photoWindow(o.scheduled_date, o.shop, new Date(now), o.pickup_slot ?? null);
                       const url = o.addons?.basket_photo_url;
                       const busy = uploadingId === o.id;
                       return (
@@ -538,7 +550,11 @@ export default function HistoryOrders() {
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-medium text-slate-700">รูปตะกร้า</span>
                             <span className="text-[11px] text-slate-500">
-                              รอบรับ {thaiLongDate(o.scheduled_date)} · {String(o.shop.pickup_time).slice(0, 5)} น.
+                              รอบรับ {thaiLongDate(o.scheduled_date)} ·{" "}
+                              {o.pickup_slot
+                                ? slotLabel(o.shop, o.pickup_slot)
+                                : String(o.shop.pickup_time).slice(0, 5)}{" "}
+                              น.
                             </span>
                           </div>
                           {url && (

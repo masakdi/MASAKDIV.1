@@ -6,6 +6,9 @@ import {
   isMissingBasketPhoto,
   photoWindow,
   pickRestorableShop,
+  reconcileSlot,
+  shopSlots,
+  slotLabel,
   restoreStep,
   validateShopSettings,
 } from "./shops";
@@ -73,6 +76,12 @@ test("validateShopSettings", () => {
     cutoff_minutes: 0,
     pickup_time: "10:00",
     photo_cutoff_minutes: 30,
+    morning_enabled: true,
+    morning_start: "09:00",
+    morning_end: "12:00",
+    afternoon_enabled: true,
+    afternoon_start: "13:00:00",
+    afternoon_end: "17:00",
   };
   const v = validateShopSettings(ok);
   assert.equal(v.ok, true);
@@ -104,4 +113,59 @@ test("restoreStep: draft ที่ไม่มีร้านใช้ได้ 
   assert.equal(restoreStep(3, "sut"), 3);
   assert.equal(restoreStep(undefined, "sut"), 1);
   assert.equal(restoreStep(9, "sut"), 1);
+});
+
+/* ===== รอบเช้า / รอบบ่าย ===== */
+const slotShop = {
+  pickup_time: "10:00",
+  photo_cutoff_minutes: 30,
+  morning_enabled: true,
+  morning_start: "09:00:00",
+  morning_end: "12:00:00",
+  afternoon_enabled: true,
+  afternoon_start: "13:00",
+  afternoon_end: "17:00",
+};
+
+test("shopSlots: คืนเฉพาะรอบที่เปิด เวลาเป็น HH:MM", () => {
+  assert.deepEqual(shopSlots(slotShop), [
+    { slot: "morning", start: "09:00", end: "12:00", label: "รอบเช้า 09:00–12:00" },
+    { slot: "afternoon", start: "13:00", end: "17:00", label: "รอบบ่าย 13:00–17:00" },
+  ]);
+  assert.deepEqual(shopSlots({ ...slotShop, morning_enabled: false }).map((s) => s.slot), ["afternoon"]);
+  assert.equal(slotLabel(slotShop, "afternoon"), "รอบบ่าย 13:00–17:00");
+});
+
+test("photoWindow: ปิดรับรูปก่อนรอบที่เลือกเริ่ม, ออเดอร์เก่าไม่มีรอบใช้ pickup_time", () => {
+  assert.equal(photoWindow("2026-12-07", slotShop, undefined, "morning").closesAt.toISOString(), "2026-12-07T01:30:00.000Z");
+  assert.equal(photoWindow("2026-12-07", slotShop, undefined, "afternoon").closesAt.toISOString(), "2026-12-07T05:30:00.000Z");
+  assert.equal(photoWindow("2026-12-07", slotShop, undefined, null).closesAt.toISOString(), "2026-12-07T02:30:00.000Z");
+});
+
+test("validateShopSettings: ตรวจเวลารอบเช้า/บ่าย", () => {
+  const ok = {
+    id: "sut", name: "มทส.", active: true, open_time: "09:00", close_time: "20:00", cutoff_minutes: 0,
+    pickup_time: "10:00", photo_cutoff_minutes: 30,
+    morning_enabled: true, morning_start: "09:00", morning_end: "12:00",
+    afternoon_enabled: true, afternoon_start: "13:00", afternoon_end: "17:00",
+  };
+  const v = validateShopSettings(ok);
+  assert.equal(v.ok, true);
+  if (v.ok) assert.equal(v.value.afternoon_end, "17:00");
+  assert.equal(validateShopSettings({ ...ok, morning_end: "09:00" }).ok, false); // เริ่ม = จบ
+  assert.equal(validateShopSettings({ ...ok, afternoon_start: "11:00" }).ok, false); // ซ้อนรอบเช้า
+  assert.equal(validateShopSettings({ ...ok, morning_enabled: false, afternoon_enabled: false }).ok, false);
+  assert.equal(validateShopSettings({ ...ok, morning_enabled: false, morning_start: "14:00", morning_end: "15:00" }).ok, true); // รอบที่ปิดไม่ต้องเรียงเวลา
+});
+
+test("reconcileSlot: รอบที่เลือกถูกปิด → ล้างค่าและแจ้งลูกค้า (ห้ามเปลี่ยนรอบให้เงียบ ๆ)", () => {
+  assert.deepEqual(reconcileSlot("morning", ["morning", "afternoon"]), { slot: "morning", lost: false });
+  assert.deepEqual(reconcileSlot("", ["afternoon"]), { slot: "afternoon", lost: false }); // ร้านมีรอบเดียว → เลือกให้
+  assert.deepEqual(reconcileSlot("", ["morning", "afternoon"]), { slot: "", lost: false });
+  assert.deepEqual(reconcileSlot("afternoon", ["morning"]), { slot: "", lost: true });
+});
+
+test("restoreStep: draft จองรอบที่ยังไม่มีรอบใช้ได้ → กลับขั้นที่ 1 ให้เลือกรอบ", () => {
+  assert.equal(restoreStep(3, "sut", true), 1);
+  assert.equal(restoreStep(3, "sut", false), 3);
 });
