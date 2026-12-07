@@ -424,7 +424,7 @@ export default function AdminDispatchPage() {
     try {
       await fetch("/api/discord/notify", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-admin-token": sessionStorage.getItem("admin_token") || "" },
         body: JSON.stringify({ type, data }),
       });
       console.log("✅ Discord notification sent:", type);

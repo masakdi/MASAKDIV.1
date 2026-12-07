@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/app/lib/adminAuth";
 import { createClient } from "@supabase/supabase-js";
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const denied = requireAdmin(req); // ต้องมีรหัสแอดมิน (x-admin-token)
+  if (denied) return denied;
   try {
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,

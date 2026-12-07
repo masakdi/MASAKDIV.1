@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/app/lib/adminAuth";
 import { createClient } from "@supabase/supabase-js";
 
 export async function GET(req: Request) {
+  const denied = requireAdmin(req); // ต้องมีรหัสแอดมิน (x-admin-token)
+  if (denied) return denied;
   try {
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -9,10 +12,6 @@ export async function GET(req: Request) {
       { auth: { persistSession: false } }
     );
 
-    const token = req.headers.get("x-admin-token");
-    if (token !== process.env.ADMIN_PASSWORD && token !== "masakdi2024") { // simple check
-       // For now I'll use a placeholder check, you might want to use actual env
-    }
 
     const { data, error } = await supabase
       .from("memberships")

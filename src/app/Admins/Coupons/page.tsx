@@ -96,7 +96,7 @@ export default function AdminCouponsPage() {
   const fetchCoupons = async () => {
     setLoading(true);
     try {
-      const data = await getCoupons();
+      const data = await getCoupons(sessionStorage.getItem("admin_token") || "");
       setCoupons(data);
     } catch (error) {
       console.error("Failed to load coupons", error);
@@ -125,9 +125,9 @@ export default function AdminCouponsPage() {
     try {
       let result;
       if (isEditing && currentId) {
-        result = await updateCoupon(currentId, payload);
+        result = await updateCoupon(sessionStorage.getItem("admin_token") || "", currentId, payload);
       } else {
-        result = await createCoupon(payload);
+        result = await createCoupon(sessionStorage.getItem("admin_token") || "", payload);
       }
 
       if (result.error) {
@@ -190,7 +190,7 @@ export default function AdminCouponsPage() {
     if (result.isConfirmed) {
       setLoading(true);
       try {
-        const delResult = await deleteCoupon(id);
+        const delResult = await deleteCoupon(sessionStorage.getItem("admin_token") || "", id);
         if (delResult.error) {
           Swal.fire("Error", "ไม่สามารถลบคูปองได้: " + delResult.error, "error");
         } else {

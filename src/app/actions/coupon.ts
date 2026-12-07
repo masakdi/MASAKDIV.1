@@ -2,6 +2,10 @@
 
 import { supabaseServer as supabase } from '@/app/lib/supabaseServer';
 import { revalidatePath } from 'next/cache';
+import { isAdminToken } from '@/app/lib/adminAuth';
+
+/* server action เรียกได้จากทุกคนทางเน็ต: ฟังก์ชันแอดมินต้องได้รหัสแอดมิน (admin_token) มาทุกครั้ง */
+const isAdmin = (token: string) => isAdminToken(token, process.env.ADMIN_API_TOKEN);
 
 export type Coupon = {
   id: string;
@@ -23,7 +27,8 @@ export type Coupon = {
   created_at: string;
 };
 
-export async function getCoupons() {
+export async function getCoupons(adminToken: string) {
+  if (!isAdmin(adminToken)) throw new Error('unauthorized');
 
   const { data, error } = await supabase
     .from('coupons')
@@ -42,7 +47,8 @@ export async function getCoupons() {
   })) as Coupon[];
 }
 
-export async function createCoupon(coupon: Omit<Coupon, 'id' | 'created_at' | 'updated_at' | 'used_count'>) {
+export async function createCoupon(adminToken: string, coupon: Omit<Coupon, 'id' | 'created_at' | 'updated_at' | 'used_count'>) {
+  if (!isAdmin(adminToken)) return { error: 'unauthorized' };
 
   
   // Basic validation
@@ -65,7 +71,8 @@ export async function createCoupon(coupon: Omit<Coupon, 'id' | 'created_at' | 'u
   return { data };
 }
 
-export async function updateCoupon(id: string, updates: Partial<Coupon>) {
+export async function updateCoupon(adminToken: string, id: string, updates: Partial<Coupon>) {
+  if (!isAdmin(adminToken)) return { error: 'unauthorized' };
 
   const { data, error } = await supabase
     .from('coupons')
@@ -80,7 +87,8 @@ export async function updateCoupon(id: string, updates: Partial<Coupon>) {
   return { data };
 }
 
-export async function deleteCoupon(id: string) {
+export async function deleteCoupon(adminToken: string, id: string) {
+  if (!isAdmin(adminToken)) return { error: 'unauthorized' };
 
   const { error } = await supabase.from('coupons').delete().eq('id', id);
   

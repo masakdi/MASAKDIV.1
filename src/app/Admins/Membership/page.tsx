@@ -7,6 +7,12 @@ import {
 } from "lucide-react";
 import Swal from "sweetalert2";
 
+/* ทุก API แอดมินต้องส่งรหัสที่ล็อกอินไว้จากหน้า Dispatch */
+const adminHeaders = () => ({
+  "Content-Type": "application/json",
+  "x-admin-token": sessionStorage.getItem("admin_token") || "",
+});
+
 export default function AdminMembershipPage() {
   const router = useRouter();
   const [authOk, setAuthOk] = useState(false);
@@ -55,7 +61,7 @@ export default function AdminMembershipPage() {
   const loadMembers = async (q = "") => {
     setSearching(true);
     try {
-      const res = await fetch(`/api/admin/members?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/admin/members?q=${encodeURIComponent(q)}`, { headers: adminHeaders() });
       const json = await res.json();
       if (json.data) setMembers(json.data);
     } catch (err) {
@@ -84,7 +90,7 @@ export default function AdminMembershipPage() {
     try {
       const res = await fetch(`/api/admin/memberships/${id}/approve`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: adminHeaders(),
         body: JSON.stringify({ user_id, tier })
       });
       if (res.ok) {
@@ -122,7 +128,7 @@ export default function AdminMembershipPage() {
         const isNowMember = tier !== 'verified_user';
         const res = await fetch(`/api/admin/members/${member.id}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: adminHeaders(),
           body: JSON.stringify({ 
             membership_tier: tier,
             is_member: isNowMember,
@@ -157,7 +163,7 @@ export default function AdminMembershipPage() {
       try {
         const res = await fetch(`/api/admin/members/${member.id}`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: adminHeaders(),
           body: JSON.stringify({ 
             free_delivery_count: parseInt(count)
           })
@@ -189,7 +195,7 @@ export default function AdminMembershipPage() {
     if (!result.isConfirmed) return;
 
     try {
-      const res = await fetch("/api/admin/memberships/reset", { method: "POST" });
+      const res = await fetch("/api/admin/memberships/reset", { method: "POST", headers: adminHeaders() });
       if (res.ok) {
         Swal.fire('เรียบร้อย', 'รีเซ็ตระดับสมาชิกทั้งหมดแล้ว', 'success');
         loadMembers();
