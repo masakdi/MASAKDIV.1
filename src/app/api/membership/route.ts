@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireLineUser } from "@/app/lib/lineAuthServer";
 
 export async function GET(req: Request) {
   try {
@@ -9,13 +10,15 @@ export async function GET(req: Request) {
       { auth: { persistSession: false } }
     );
 
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get("user_id");
+    // ผู้ใช้ = เจ้าของ LINE access token ที่ LINE ยืนยันแล้ว (ไม่เชื่อ user_id ที่หน้าเว็บส่งมา)
+    const auth = await requireLineUser(req);
+    if (!auth.ok) return auth.response;
+    const userId = auth.userId;
 
     if (!userId) {
       return NextResponse.json(
-        { error: "Missing user_id" },
-        { status: 400 }
+        { error: "user_not_registered", message: "ไม่พบบัญชีผู้ใช้" },
+        { status: 404 }
       );
     }
 

@@ -3,6 +3,8 @@ import { createClient } from "@supabase/supabase-js";
 import { sendDiscordNotification } from "@/app/lib/discord";
 import { priceOrderOnServer } from "@/app/lib/pricingServer";
 import { slotLabel } from "@/app/lib/shops";
+import { requireLineUser } from "@/app/lib/lineAuthServer";
+import { markCouponUsedFor } from "@/app/lib/couponUsage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +17,12 @@ export async function POST(req: Request) {
       process.env.SUPABASE_SERVICE_ROLE_KEY!
     );
 
+    // ลูกค้า = เจ้าของ LINE access token ที่ LINE ยืนยันแล้ว (ไม่เชื่อ customer_id ใน body)
+    const auth = await requireLineUser(req);
+    if (!auth.ok) return auth.response;
+
     const body = await req.json();
+    body.customer_id = auth.userId; // ทุกจุดด้านล่างใช้ค่าจาก token เท่านั้น
 
     // ✅ ตรวจค่าที่จำเป็นต้องมี
     if (!body.contact_name || !body.contact_phone) {
@@ -25,12 +32,12 @@ export async function POST(req: Request) {
       );
     }
 
-    // ⚠️ ตรวจสอบว่ามี customer_id หรือไม่
+    // ⚠️ ล็อกอิน LINE แล้วแต่ยังไม่มีบัญชีในระบบ
     if (!body.customer_id) {
-      console.error("❌ ไม่มี customer_id - ผู้ใช้ยังไม่ได้ลงทะเบียน");
+      console.error("❌ ไม่พบบัญชีของ LINE user นี้ - ผู้ใช้ยังไม่ได้ลงทะเบียน");
       return NextResponse.json(
-        { error: "customer_id is required - user not registered" },
-        { status: 400 }
+        { error: "user_not_registered", message: "ไม่พบบัญชีผู้ใช้ กรุณาปิดแล้วเปิดหน้าสั่งซักใหม่" },
+        { status: 403 }
       );
     }
 
@@ -146,6 +153,16 @@ export async function POST(req: Request) {
       .eq("id", payload.customer_id);
 
     console.log("✅ Order created:", data);
+
+    // ✅ ตัดคูปองฝั่ง server (เดิมหน้าเว็บสั่งเอง ไม่สั่งก็ใช้ซ้ำได้)
+    const couponApplied = body.coupon_code && pricing.summary.discountLabel.includes(`คูปอง ${body.coupon_code}`);
+    if (couponApplied) {
+      try {
+        await markCouponUsedFor(supa, payload.customer_id, String(body.coupon_code), data.id);
+      } catch (e) {
+        console.error("❌ mark coupon used failed:", e); // ออเดอร์สร้างแล้ว ไม่ให้ล้ม
+      }
+    }
 
     // ✅ ส่ง Discord notification ทันทีที่สร้างออเดอร์สำเร็จ
     try {

@@ -117,9 +117,10 @@ export default function MembershipRegisterPage() {
     setLoading(true);
 
     try {
-      const userId = sessionStorage.getItem("user_id");
-      if (!userId) {
-        throw new Error("ไม่พบข้อมูลผู้ใช้");
+      // server รู้ว่าเป็นใครจาก LINE access token (ไม่ส่ง user_id)
+      const lineToken = liff.getAccessToken();
+      if (!lineToken) {
+        throw new Error("กรุณาเข้าสู่ระบบ LINE ใหม่");
       }
 
       // 1. อัปโหลดสลิป
@@ -137,9 +138,8 @@ export default function MembershipRegisterPage() {
       // 2. อัพเดทข้อมูลผู้ใช้
       const response = await fetch("/api/membership/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${lineToken}` },
         body: JSON.stringify({
-          user_id: userId,
           first_name: formData.firstName.trim(),
           last_name: formData.lastName.trim(),
           nickname: formData.nickname.trim(),

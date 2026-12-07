@@ -72,15 +72,10 @@ export default function MembershipPage() {
           return;
         }
 
-        const userId = sessionStorage.getItem("user_id");
-        if (!userId) {
-          console.error("No user_id found");
-          setLoading(false);
-          return;
-        }
-
-        // Fetch membership data
-        const res = await fetch(`/api/membership?user_id=${userId}`);
+        // Fetch membership data: server รู้ว่าเป็นใครจาก LINE access token (ไม่ส่ง user_id)
+        const res = await fetch("/api/membership", {
+          headers: { Authorization: `Bearer ${liff.getAccessToken() ?? ""}` },
+        });
         if (res.ok) {
           const data = await res.json();
           setMembershipData(data);
@@ -128,13 +123,11 @@ export default function MembershipPage() {
       if (uploadError) throw uploadError;
       
       const slipUrl = supa.storage.from(BUCKET_SLIPS).getPublicUrl(uploadData.path).data.publicUrl;
-      const userId = sessionStorage.getItem("user_id");
 
       const res = await fetch("/api/membership/purchase", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${liff.getAccessToken() ?? ""}` },
         body: JSON.stringify({
-          user_id: userId,
           tier: selectedTier,
           slip_url: slipUrl,
           amount: buyTiers.find(t => t.name === selectedTier)?.price || 0,

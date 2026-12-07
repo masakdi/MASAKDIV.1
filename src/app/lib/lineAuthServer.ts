@@ -21,3 +21,11 @@ export async function requireLineUser(req: Request): Promise<LineAuth> {
   const { data } = await supaAdmin.from("users").select("id").eq("line_user_id", line.lineUserId).maybeSingle();
   return { ok: true, line, userId: data?.id ?? null };
 }
+
+/* สำหรับ server action (ส่ง header เองไม่ได้ จึงรับ token เป็นพารามิเตอร์): token → user id ของเรา หรือ null */
+export async function lineUserIdFromToken(token: string | null | undefined): Promise<string | null> {
+  const line = await verifyLineAccessToken(token, allowedChannelIds());
+  if (!line) return null;
+  const { data } = await supaAdmin.from("users").select("id").eq("line_user_id", line.lineUserId).maybeSingle();
+  return data?.id ?? null;
+}

@@ -3,6 +3,7 @@
 import { supabaseServer as supabase } from '@/app/lib/supabaseServer';
 import { revalidatePath } from 'next/cache';
 import { isAdminToken } from '@/app/lib/adminAuth';
+import { lineUserIdFromToken } from '@/app/lib/lineAuthServer';
 
 /* server action เรียกได้จากทุกคนทางเน็ต: ฟังก์ชันแอดมินต้องได้รหัสแอดมิน (admin_token) มาทุกครั้ง */
 const isAdmin = (token: string) => isAdminToken(token, process.env.ADMIN_API_TOKEN);
@@ -99,8 +100,11 @@ export async function deleteCoupon(adminToken: string, id: string) {
 }
 
 // User Actions
+// ลูกค้าส่ง LINE access token (liff.getAccessToken()) มา server หา user เอง ไม่รับ userId ตรง ๆ
 
-export async function collectCoupon(userId: string, code: string) {
+export async function collectCoupon(lineToken: string, code: string) {
+  const userId = await lineUserIdFromToken(lineToken);
+  if (!userId) return { error: 'unauthorized' };
 
 
   // 1. Find coupon
@@ -136,7 +140,7 @@ export async function collectCoupon(userId: string, code: string) {
         : (coupon.allowed_roles || ['all']);
 
   if (!allowedRoles.includes('all')) {
-     const userTier = await getUserTier(userId);
+     const userTier = await tierOf(userId);
      if (!allowedRoles.includes(userTier)) {
          return { error: 'You are not eligible for this coupon.' };
      }
@@ -170,7 +174,9 @@ export async function collectCoupon(userId: string, code: string) {
   return { success: true, message: 'Coupon collected successfully!' };
 }
 
-export async function getUserCoupons(userId: string) {
+export async function getUserCoupons(lineToken: string) {
+    const userId = await lineUserIdFromToken(lineToken);
+    if (!userId) throw new Error('unauthorized');
     const now = new Date();
     // 1. Get manually collected coupons
     const { data: collected, error: ucError } = await supabase
@@ -236,7 +242,13 @@ export async function getUserCoupons(userId: string) {
     return [...formattedCollected, ...formattedPublic];
 }
 
-export async function getUserTier(userId: string) {
+export async function getUserTier(lineToken: string) {
+    const userId = await lineUserIdFromToken(lineToken);
+    return userId ? tierOf(userId) : 'verified_user';
+}
+
+/* ระดับสมาชิกจาก user id (ใช้ภายในไฟล์ ไม่ export จึงไม่เป็น server action) */
+async function tierOf(userId: string) {
     const { data, error } = await supabase
         .from('users')
         .select('membership_tier')
@@ -247,7 +259,8 @@ export async function getUserTier(userId: string) {
     return data?.membership_tier || 'verified_user';
 }
 
-export async function calculateDiscount(couponCode: string, orderTotal: number, serviceType: string = 'all', userId?: string) {
+export async function calculateDiscount(couponCode: string, orderTotal: number, serviceType: string = 'all', lineToken?: string) {
+    const userId = lineToken ? await lineUserIdFromToken(lineToken) : null;
 
      const { data: coupon, error } = await supabase
     .from('coupons')
@@ -281,7 +294,7 @@ export async function calculateDiscount(couponCode: string, orderTotal: number, 
             : (coupon.allowed_roles || ['all']);
 
         if (!allowedRoles.includes('all')) {
-             const userTier = await getUserTier(userId);
+             const userTier = await tierOf(userId);
              if (!allowedRoles.includes(userTier)) {
                  return { valid: false, message: `For ${allowedRoles.join(', ')} members only` };
              }
@@ -305,63 +318,4 @@ export async function calculateDiscount(couponCode: string, orderTotal: number, 
     return { valid: true, discountAmount: discount, coupon };
 }
 
-export async function markCouponUsed(userId: string, couponCode: string, orderId: string) {
-
-
-    // 1. Get Coupon
-    const { data: coupon, error: couponError } = await supabase
-        .from('coupons')
-        .select('id, used_count')
-        .eq('code', couponCode)
-        .single();
-    
-    if (couponError || !coupon) return { error: `Coupon not found: ${couponCode}` };
-
-    // 2. Get User Coupon Record (Collected)
-    // We try to find a 'collected' one to mark as used.
-    const { data: userCoupon, error: ucError } = await supabase
-        .from('user_coupons')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('coupon_id', coupon.id)
-        .eq('status', 'collected')
-        .limit(1)
-        .single();
-
-    if (ucError && ucError.code !== 'PGRST116') { // PGRST116 is no rows
-         console.error("Error finding user collected coupon:", ucError);
-    }
-    
-    // If user hasn't collected it but used it (e.g. direct code entry if we allow it without collection first),
-    // we should create a new record as 'used' immediately. 
-    // BUT per design, users usually 'collect' then 'use'. 
-    // IF the system allows auto-collect-and-use, we handle that here.
-    // For now, let's assume if it's not collected, we create a new 'used' entry.
-    
-    if (userCoupon) {
-        // Mark existing as used
-        await supabase
-            .from('user_coupons')
-            .update({ status: 'used', used_at: new Date().toISOString(), order_id: orderId })
-            .eq('id', userCoupon.id);
-    } else {
-        // Create new used entry
-        await supabase
-            .from('user_coupons')
-            .insert({
-                user_id: userId,
-                coupon_id: coupon.id,
-                status: 'used',
-                used_at: new Date().toISOString(),
-                order_id: orderId
-            });
-    }
-
-    // 3. Increment global usage count
-    await supabase
-        .from('coupons')
-        .update({ used_count: (coupon.used_count || 0) + 1 })
-        .eq('id', coupon.id);
-        
-    return { success: true };
-}
+// ตัดคูปองหลังสั่งย้ายไปทำใน /api/orders ฝั่ง server แล้ว (lib/couponUsage.ts)

@@ -11,7 +11,8 @@ import Swal from "sweetalert2";
 export default function UserCouponsPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
-  const [userId, setUserId] = useState<string | null>(null);
+  // LINE access token: server หาเองว่าเป็นใคร (ไม่ส่ง user_id)
+  const [lineToken, setLineToken] = useState<string | null>(null);
   const [userTier, setUserTier] = useState<string>("verified_user"); // New state
   const [coupons, setCoupons] = useState<any[]>([]);
   const [inputCode, setInputCode] = useState("");
@@ -24,29 +25,18 @@ export default function UserCouponsPage() {
         const liffId = process.env.NEXT_PUBLIC_LIFF_ID_HOME!;
         await liff.init({ liffId });
 
-        let currentUserId = null;
-
         if (!liff.isLoggedIn()) {
-            const sessionUser = sessionStorage.getItem("user_id");
-            if (sessionUser) {
-                currentUserId = sessionUser;
-            } else {
-                await liff.login({ redirectUri: window.location.origin });
-                return;
-            }
-        } else {
-             // Logic to get user ID from LIFF usually involves API call or session
-             // Assuming session is set or we use dummy for now if not fully implemented in snippet
-             const sessionUser = sessionStorage.getItem("user_id");
-             if(sessionUser) currentUserId = sessionUser;
+            await liff.login({ redirectUri: window.location.href });
+            return;
         }
+        const token = liff.getAccessToken();
 
-        if (currentUserId) {
-           setUserId(currentUserId);
+        if (token) {
+           setLineToken(token);
            // Parallel fetch
            const [cData, tier] = await Promise.all([
-               getUserCoupons(currentUserId),
-               getUserTier(currentUserId)
+               getUserCoupons(token),
+               getUserTier(token)
            ]);
            setCoupons(cData);
            setUserTier(tier);
@@ -60,22 +50,22 @@ export default function UserCouponsPage() {
     init();
   }, []);
 
-  const loadCoupons = async (uid: string) => {
+  const loadCoupons = async (token: string) => {
       // Helper refresh
       const [cData, tier] = await Promise.all([
-           getUserCoupons(uid),
-           getUserTier(uid)
+           getUserCoupons(token),
+           getUserTier(token)
       ]);
       setCoupons(cData);
       setUserTier(tier);
   };
 
   const handleRedeem = async () => {
-      if (!inputCode.trim() || !userId) return;
+      if (!inputCode.trim() || !lineToken) return;
       setSubmitting(true);
       try {
           // Note: collectCoupon will now check roles too!
-          const result = await collectCoupon(userId, inputCode);
+          const result = await collectCoupon(lineToken, inputCode);
           if (result.error) {
               Swal.fire({
                   icon: 'error',
@@ -91,7 +81,7 @@ export default function UserCouponsPage() {
                   confirmButtonColor: '#1257FF'
               });
               setInputCode("");
-              loadCoupons(userId);
+              loadCoupons(lineToken);
           }
       } catch (error) {
           console.error(error);
