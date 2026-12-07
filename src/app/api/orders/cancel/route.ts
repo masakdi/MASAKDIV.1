@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { requireLineUser } from "@/app/lib/lineAuthServer";
 
 export async function POST(req: NextRequest) {
   try {
+    // ยกเลิกได้เฉพาะออเดอร์ของลูกค้าที่ LINE ยืนยัน token แล้ว
+    const auth = await requireLineUser(req);
+    if (!auth.ok) return auth.response;
+
     const supabase = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
@@ -27,8 +32,8 @@ export async function POST(req: NextRequest) {
       .eq("id", order_id)
       .single();
 
-    if (fetchError) {
-      console.error("❌ ไม่พบออเดอร์:", fetchError);
+    if (fetchError || !auth.userId || currentOrder.customer_id !== auth.userId) {
+      console.error("❌ ไม่พบออเดอร์ (หรือไม่ใช่เจ้าของ):", fetchError?.message ?? order_id);
       return NextResponse.json(
         { error: "ไม่พบออเดอร์" },
         { status: 404 }

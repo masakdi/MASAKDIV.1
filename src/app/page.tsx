@@ -395,9 +395,13 @@ export default function HomePage() {
         setIsLoggingIn(false);
         setLiffReady(true);
         if (!sessionStorage.getItem("line_synced")) {
+          // server ยืนยันตัวตนจาก LINE access token (line_id ใน body ไม่ถูกใช้แล้ว)
           const res = await fetch("/api/auth/line-login", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${liff.getAccessToken() ?? ""}`,
+            },
             body: JSON.stringify({
               line_id: p.userId,
               name: p.displayName,

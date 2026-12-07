@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
 import { supaAdmin } from "@/app/lib/supabaseAdmin";
 import { sendDiscordNotification } from "@/app/lib/discord";
+import { requireLineUser } from "@/app/lib/lineAuthServer";
 
 /* ===== API: ลูกค้าให้ดาว + คอมเมนต์ออเดอร์ที่เสร็จแล้ว (1 ออเดอร์ / 1 ครั้ง) ===== */
 export async function POST(req: Request) {
   try {
-    const { user_id, order_id, rating, comment } = await req.json();
+    // ผู้รีวิว = ลูกค้าที่ LINE ยืนยัน token แล้ว (ไม่เชื่อ user_id ที่ส่งมา)
+    const auth = await requireLineUser(req);
+    if (!auth.ok) return auth.response;
+    const user_id = auth.userId;
+    const { order_id, rating, comment } = await req.json();
     const stars = Number(rating);
     const text = typeof comment === "string" ? comment.trim().slice(0, 500) : "";
 

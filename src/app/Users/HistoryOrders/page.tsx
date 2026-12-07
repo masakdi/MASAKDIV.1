@@ -1,38 +1,57 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import liff from "@line/liff";
-import { Star } from "lucide-react";
+import {
+  CalendarClock,
+  Camera,
+  ChevronDown,
+  Image as ImageIcon,
+  MapPin,
+  ShoppingBasket,
+  Star,
+  Ticket,
+  Zap,
+} from "lucide-react";
 import Swal from "sweetalert2";
 import { supa, BUCKET_BASKETS } from "@/app/lib/supabaseClient";
 import { describeBedding, isBeddingOrder } from "@/app/lib/bedding";
 import { photoWindow, slotLabel, thaiLongDate, thaiTime, type PickupSlot, type Shop } from "@/app/lib/shops";
+import {
+  basketLines,
+  couponFromReason,
+  deliveryModeLabel,
+  formatPhone,
+  orderTotal,
+  statusInfo,
+  suppliesSummary,
+  type HistoryBasket,
+  type StatusTone,
+} from "@/app/lib/orderHistory";
 import BasketDropNotice from "@/app/components/BasketDropNotice";
-// ถ้าต้องการ toast แนะนำติดตั้ง react-hot-toast (ไม่บังคับ)
-// import { toast } from "react-hot-toast";
 
 /* ===== Types ===== */
-type SizeKey = "S" | "M" | "L" | "";
-type ServiceType = "wash_only" | "dry_only" | "wash_and_dry" | "";
-
-type Basket = {
-  id?: string | number;
-  size?: SizeKey;
-  service?: ServiceType;
-  qty?: number;
-  softener?: boolean | number;
-  detergent?: boolean | number;
-};
-
 type OrderItem = {
   id: string;
   order_number?: string | null;
   created_at: string;
   status: string;
   base_price?: number | null;
+  wash_price?: number | null;
+  dry_price?: number | null;
   supplies_total?: number | null;
   delivery_fee?: number | null;
-  delivery?: { breakdown?: number[] } | any;
-  addons?: { baskets?: Basket[]; service?: string; bedding?: any; basket_photo_url?: string | null } | null;
+  platform_fee?: number | null;
+  discount_amount?: number | null;
+  discount_reason?: string | null;
+  contact_name?: string | null;
+  contact_phone?: string | null;
+  delivery?: { address?: string | null; mode?: string | null; google_map_link?: string | null } | null;
+  addons?: {
+    baskets?: HistoryBasket[];
+    service?: string;
+    bedding?: any;
+    basket_photo_url?: string | null;
+  } | null;
   order_type?: "normal" | "booking" | null;
   scheduled_date?: string | null;
   pickup_slot?: PickupSlot | null;
@@ -58,78 +77,62 @@ type Review = {
   created_at?: string;
 };
 
-type BasePriceRow = {
-  shop_id?: string;
-  size: SizeKey;
-  svc: Exclude<ServiceType, "">;
-  price_ex_delivery: number;
-  breakdown?: any;
-};
-
 /* ===== Utils ===== */
-const formatBaht = (n?: number | null) =>
-  (Number(n ?? 0)).toLocaleString("th-TH") + " บาท";
+const baht = (n?: number | null) =>
+  `฿${Number(n ?? 0).toLocaleString("th-TH", { maximumFractionDigits: 2 })}`;
 
-const formatDate = (ts: string) =>
-  new Date(ts).toLocaleString("th-TH", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-const statusBadge = (s?: string) => {
-  const k = (s || "").toLowerCase();
-  const map: Record<string, { text: string; cls: string }> = {
-    pending: { text: "รอรับงาน", cls: "bg-amber-100 text-amber-800" },
-    accepted: { text: "รับงานแล้ว", cls: "bg-green-100 text-green-800" },
-    confirmed: { text: "ยืนยันแล้ว", cls: "bg-sky-100 text-sky-800" },
-    in_progress: { text: "กำลังซัก", cls: "bg-purple-100 text-purple-800" },
-    completed: { text: "เสร็จแล้ว", cls: "bg-emerald-100 text-emerald-800" },
-    cancelled: { text: "ยกเลิก", cls: "bg-rose-100 text-rose-800" },
-  };
-  return map[k] || { text: s || "ไม่ระบุ", cls: "bg-slate-100 text-slate-800" };
-};
-
-/* ===== Pricing ===== */
-const calculatePerSupply = (size: SizeKey | "", picked: boolean | number): number => {
-  if (!picked || !size) return 0;
-  if (typeof picked === "number") return Number(picked);
-  return size === "S" ? 10 : size === "M" || size === "L" ? 15 : 0;
-};
-
-const computeWashDry = (basket: Basket, basePrices: BasePriceRow[] | null) => {
-  if (!basePrices || !basket.size || !basket.service)
-    return { wash: 0, dry: 0, base: 0 };
-
-  const row = basePrices.find(
-    (p) => p.size === basket.size && p.svc === basket.service
+/* "7 ธ.ค. 2569 · 15:08 น." (เวลาไทย) — ตัดบรรทัดได้เฉพาะระหว่างวันกับเวลา */
+const OrderDate = ({ ts }: { ts: string }) => {
+  const d = new Date(ts);
+  const date = d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Bangkok" });
+  return (
+    <>
+      <span className="whitespace-nowrap">{date}</span> · <span className="whitespace-nowrap">{thaiTime(d)} น.</span>
+    </>
   );
-  if (row) {
-    if (basket.service === "wash_only")
-      return { wash: row.price_ex_delivery, dry: 0, base: row.price_ex_delivery };
-    if (basket.service === "dry_only")
-      return { wash: 0, dry: row.price_ex_delivery, base: row.price_ex_delivery };
-    const bd = row.breakdown || {};
-    const half = ((bd.commission as number) || 0) / 2;
-    const wash = (bd.wash || 0) + half || row.price_ex_delivery / 2;
-    const dry = (bd.dry || 0) + half || row.price_ex_delivery / 2;
-    return { wash, dry, base: row.price_ex_delivery };
-  }
-  return { wash: 0, dry: 0, base: 0 };
 };
 
-const getDeliveryShare = (order: OrderItem, idx: number, count: number) => {
-  const fee = Number(order.delivery_fee ?? 0);
-  if (Array.isArray(order.delivery?.breakdown)) {
-    const v = Number(order.delivery.breakdown[idx] ?? 0);
-    return isFinite(v) ? v : 0;
-  }
-  return count <= 0 || fee <= 0 ? 0 : fee / count;
-};
+/* ลิงก์ที่ลูกค้ากรอกเอง: เปิดได้เฉพาะ http(s) */
+const safeUrl = (u?: string | null) => (u && /^https?:\/\//i.test(u.trim()) ? u.trim() : null);
 
 const RATING_TEXT = ["", "แย่มาก", "ไม่ค่อยดี", "พอใช้", "ดี", "ดีมาก"];
+const RELOGIN = "เซสชัน LINE หมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง";
+
+/* ===== UI pieces (สี/ทรงตาม CI: ขาว 60 · น้ำเงิน 30) ===== */
+const TONE_CLS: Record<StatusTone, string> = {
+  active: "bg-[#EEF4FE] text-[#0557D3]",
+  done: "bg-emerald-50 text-emerald-700",
+  closed: "bg-[#EEF1F5] text-[#4A4A4A]",
+};
+
+const Chip = ({ children, icon }: { children: ReactNode; icon?: ReactNode }) => (
+  <span className="inline-flex items-center gap-1 rounded-full bg-[#F3F5F9] px-2.5 py-1 text-xs font-medium text-[#4A4A4A]">
+    {icon}
+    {children}
+  </span>
+);
+
+const Section = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="rounded-2xl bg-white p-4 ring-1 ring-slate-100">
+    <h3 className="mb-2.5 text-sm font-semibold text-[#0B3D91]">{title}</h3>
+    {children}
+  </section>
+);
+
+/* แถว ป้าย–ค่า: ป้ายอยู่เหนือค่าเสมอ (จอกว้างแบ่ง 2 คอลัมน์ ความกว้างต่อคอลัมน์ยังแคบ) */
+const Field = ({ label, children }: { label: string; children: ReactNode }) => (
+  <div className="flex flex-col gap-0.5 py-1.5">
+    <dt className="text-[13px] text-[#6B6B6B]">{label}</dt>
+    <dd className="min-w-0 break-words text-sm text-[#1A1A1A]">{children}</dd>
+  </div>
+);
+
+const PriceRow = ({ label, value, strong }: { label: ReactNode; value: string; strong?: boolean }) => (
+  <div className={`flex items-start justify-between gap-3 py-1 ${strong ? "text-base font-semibold text-[#0B3D91]" : "text-sm text-[#1A1A1A]"}`}>
+    <span className={strong ? "" : "text-[#4A4A4A]"}>{label}</span>
+    <span className="shrink-0 tabular-nums">{value}</span>
+  </div>
+);
 
 const Stars = ({
   value,
@@ -150,10 +153,7 @@ const Stars = ({
         aria-label={`${n} ดาว`}
         className={onPick ? "active:scale-90 transition" : "cursor-default"}
       >
-        <Star
-          size={size}
-          className={n <= value ? "fill-amber-400 text-amber-400" : "text-slate-300"}
-        />
+        <Star size={size} className={n <= value ? "fill-[#0557D3] text-[#0557D3]" : "text-slate-300"} />
       </button>
     ))}
   </div>
@@ -165,7 +165,12 @@ export default function HistoryOrders() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
-  const [basePrices, setBasePrices] = useState<BasePriceRow[] | null>(null);
+  // LINE access token: ทุก API ของหน้านี้ใช้ token ยืนยันตัวตน (server ไม่เชื่อ user_id จากหน้าเว็บ)
+  const tokenRef = useRef<string | null>(null);
+  const authHeaders = () => ({
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${tokenRef.current ?? ""}`,
+  });
   const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [reviewDrafts, setReviewDrafts] = useState<
@@ -186,46 +191,35 @@ export default function HistoryOrders() {
     setOpenRows((prev) => ({ ...prev, [id]: !prev[id] }));
 
   useLayoutEffect(() => {
-    document.body.style.backgroundColor = "white";
+    document.body.style.backgroundColor = "#F8F8F8";
   }, []);
 
-  /* ===== Load base prices ===== */
-  useEffect(() => {
-    async function loadBase() {
-      const { data, error } = await supa
-        .from("laundry_base_prices")
-        .select("size, svc, price_ex_delivery, breakdown, shop_id")
-        .eq("active", true);
-      if (!error && data) {
-        setBasePrices(data as BasePriceRow[]);
-      } else {
-        console.error("fetch base price error", error);
-      }
-    }
-    loadBase();
-  }, []);
-
-  /* ===== Load orders ===== */
-  const loadOrders = async (uid: string) => {
+  /* ===== Load orders (silent = ดึงซ้ำเบื้องหลัง ไม่เปลี่ยนหน้าเป็น error ถ้าพลาด) ===== */
+  const loadOrders = async (silent = false) => {
     try {
       const res = await fetch("/api/orders/history", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: uid }),
+        headers: authHeaders(),
+        body: "{}",
+        cache: "no-store",
       });
+      if (res.status === 401) {
+        setError(RELOGIN);
+        return;
+      }
       const data = await res.json();
 
       if (!res.ok) throw new Error(data.error || "Request failed");
       setOrders(data.orders || []);
+      setUserId(data.user_id ?? null);
     } catch (e) {
       console.error("loadOrders error:", e);
-      setError("ระบบขัด ข้อง กรุณาลองใหม่ภายหลัง");
+      if (!silent) setError("ระบบขัดข้อง กรุณาลองใหม่ภายหลัง");
     } finally {
       setLoading(false);
     }
   };
 
-  /* ===== Cancel order ===== */
   /* ===== ส่งรูปตะกร้า (ออเดอร์จองรอบ) ===== */
   const pickBasketPhoto = (orderId: string, useCamera: boolean) => {
     const el = photoInputRef.current;
@@ -239,7 +233,7 @@ export default function HistoryOrders() {
 
   const uploadBasketPhoto = async (file: File) => {
     const orderId = photoTargetRef.current;
-    if (!orderId || !userId) return;
+    if (!orderId) return;
     if (file.size > 5 * 1024 * 1024) {
       Swal.fire("ขออภัย", "ไฟล์ใหญ่เกินไป (สูงสุด 5MB)", "error");
       return;
@@ -254,8 +248,8 @@ export default function HistoryOrders() {
 
       const res = await fetch("/api/orders/basket-photo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ order_id: orderId, user_id: userId, photo_url: photoUrl }),
+        headers: authHeaders(),
+        body: JSON.stringify({ order_id: orderId, photo_url: photoUrl }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || "ส่งรูปไม่สำเร็จ กรุณาลองใหม่");
@@ -273,6 +267,7 @@ export default function HistoryOrders() {
     }
   };
 
+  /* ===== Cancel order ===== */
   const cancelOrder = async (orderId: string) => {
     const confirmed = window.confirm("ยืนยันยกเลิกออเดอร์นี้?");
     if (!confirmed) return;
@@ -281,7 +276,7 @@ export default function HistoryOrders() {
       setCancellingId(orderId);
       const res = await fetch("/api/orders/cancel", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({ order_id: orderId }),
       });
       const data = await res.json();
@@ -293,11 +288,9 @@ export default function HistoryOrders() {
         )
       );
       alert("ยกเลิกออเดอร์สำเร็จ");
-      // หรือใช้ toast.success(...)
     } catch (err) {
       console.error("cancelOrder error:", err);
       alert("ไม่สามารถยกเลิกออเดอร์ได้ กรุณาลองใหม่ภายหลัง");
-      // หรือใช้ toast.error(...)
     } finally {
       setCancellingId(null);
     }
@@ -312,15 +305,14 @@ export default function HistoryOrders() {
 
   const submitReview = async (orderId: string) => {
     const draft = reviewDrafts[orderId];
-    if (!userId || !draft?.rating) return;
+    if (!draft?.rating) return;
 
     try {
       setReviewingId(orderId);
       const res = await fetch("/api/orders/review", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authHeaders(),
         body: JSON.stringify({
-          user_id: userId,
           order_id: orderId,
           rating: draft.rating,
           comment: draft.comment,
@@ -332,7 +324,7 @@ export default function HistoryOrders() {
       setOrders((prev) =>
         prev.map((o) => (o.id === orderId ? { ...o, review: data.review } : o))
       );
-      alert("ขอบคุณสำหรับรีวิว 🙏");
+      alert("ขอบคุณสำหรับรีวิว");
     } catch (err: any) {
       console.error("submitReview error:", err);
       alert(err.message || "ส่งรีวิวไม่สำเร็จ กรุณาลองใหม่ภายหลัง");
@@ -341,7 +333,7 @@ export default function HistoryOrders() {
     }
   };
 
-  /* ===== Init LIFF & Load Orders ===== */
+  /* ===== Init LIFF → LINE access token → โหลดออเดอร์ ===== */
   useEffect(() => {
     async function init() {
       try {
@@ -350,119 +342,349 @@ export default function HistoryOrders() {
           throw new Error("Missing LIFF ID");
         }
         await liff.init({ liffId });
-        const uidStored = sessionStorage.getItem("user_id");
-        let uid = uidStored;
-
-        if (!uid && liff.isLoggedIn()) {
-          const profile = await liff.getProfile();
-          const res = await fetch("/api/auth/line-login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              line_id: profile.userId,
-              name: profile.displayName,
-              picture: profile.pictureUrl,
-              get_user_id: true,
-            }),
-          });
-          const data = await res.json();
-          if (res.ok && data.user_id) {
-            uid = data.user_id;
-            if (uid) sessionStorage.setItem("user_id", uid);
-          }
+        if (!liff.isLoggedIn()) {
+          liff.login({ redirectUri: window.location.href });
+          return;
         }
-
-        if (uid) {
-          setUserId(uid);
-          await loadOrders(uid);
-        } else {
-          setLoading(false);
-          setError("ยังไม่ได้เข้าสู่ระบบ");
-        }
+        tokenRef.current = liff.getAccessToken();
+        await loadOrders();
       } catch (err) {
         console.error("LIFF init error:", err);
         setLoading(false);
-        setError("ระบบขัด ข้อง กรุณาลองใหม่ภายหลัง");
+        setError("ระบบขัดข้อง กรุณาลองใหม่ภายหลัง");
       }
     }
     init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* ===== Live update ===== */
+  /* ===== อัปเดตสถานะ: ดึงผ่าน API ทุก 30 วินาทีตอนเปิดหน้าอยู่ + ทันทีที่กลับมาที่หน้านี้
+     (ไม่ใช้ realtime ของ Supabase เพราะต้องให้ anon key อ่านตาราง orders ได้) ===== */
   useEffect(() => {
     if (!userId) return;
-
-    const channel = supa
-      .channel(`orders-${userId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "orders",
-          filter: `customer_id=eq.${userId}`,
-        },
-        (payload) => {
-          const newOrder = payload.new as OrderItem;
-          setOrders((prev) => {
-            const exists = prev.find((o) => o.id === newOrder.id);
-            if (exists) {
-              // merge เพื่อไม่ให้ข้อมูลรีวิวหายเมื่อสถานะออเดอร์เปลี่ยน
-              return prev.map((o) => (o.id === newOrder.id ? { ...o, ...newOrder } : o));
-            }
-            return [newOrder, ...prev];
-          });
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supa.removeChannel(channel);
+    const refresh = () => {
+      if (document.visibilityState === "visible") loadOrders(true);
     };
+    const t = setInterval(refresh, 30_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center">
-        <div className="text-gray-500">กำลังโหลด...</div>
+      <div className="min-h-screen bg-[#F8F8F8] flex items-center justify-center">
+        <div className="text-[#6B6B6B]">กำลังโหลด...</div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center">
+      <div className="min-h-screen bg-[#F8F8F8] flex items-center justify-center">
         <div className="flex flex-col items-center justify-center p-5">
-          <p className="text-red-500">{error}</p>
-          {error === "ยังไม่ได้เข้าสู่ระบบ" ? (
-            <button
-              onClick={() => (window.location.href = "/")}
-              className="mt-3 px-5 py-2 bg-blue-500 text-white rounded-xl"
-            >
-              กลับหน้าแรก
-            </button>
-          ) : (
-            <button
-              onClick={() => window.location.reload()}
-              className="mt-3 px-5 py-2 bg-blue-500 text-white rounded-xl"
-            >
-              ลองใหม่
-            </button>
-          )}
+          <p className="text-rose-600">{error}</p>
+          <button
+            onClick={() => {
+              if (error === RELOGIN) {
+                liff.logout();
+                liff.login({ redirectUri: window.location.href });
+              } else window.location.reload();
+            }}
+            className="mt-3 h-11 px-6 rounded-full bg-[#0557D3] text-white font-medium"
+          >
+            {error === RELOGIN ? "เข้าสู่ระบบอีกครั้ง" : "ลองใหม่"}
+          </button>
         </div>
       </div>
     );
   }
 
+  /* ===== กล่องรูปตะกร้าของออเดอร์จองรอบ (ส่งได้ทันทีหลังสั่ง ถึงเวลารอบเริ่ม) ===== */
+  const renderPhotoBox = (o: OrderItem) => {
+    if (
+      o.order_type !== "booking" ||
+      !o.scheduled_date ||
+      !o.shop ||
+      !(o.status === "pending" || o.status === "accepted")
+    )
+      return null;
+    const w = photoWindow(o.scheduled_date, o.shop, new Date(now), o.pickup_slot ?? null);
+    const url = o.addons?.basket_photo_url;
+    const busy = uploadingId === o.id;
+    if (w.state === "closed" && url) return null; // ส่งแล้วและปิดรับแล้ว: รูปอยู่ที่หัวการ์ด
+    return (
+      <div className="mx-4 mb-4 space-y-2.5 rounded-2xl bg-[#F8F8F8] p-3 sm:mx-5">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-semibold text-[#1A1A1A]">รูปตะกร้า</p>
+          <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${url ? TONE_CLS.done : TONE_CLS.closed}`}>
+            {url ? "ส่งแล้ว" : "ยังไม่ส่ง"}
+          </span>
+        </div>
+        {w.state === "open" ? (
+          <>
+            <BasketDropNotice />
+            <p className="text-[13px] text-[#6B6B6B]">
+              ส่งหรือเปลี่ยนรูปได้ถึง {thaiTime(w.closesAt)} น. ของวันรับผ้า
+            </p>
+            {url ? (
+              <button
+                onClick={() => pickBasketPhoto(o.id, false)}
+                disabled={busy}
+                className="h-11 w-full rounded-full bg-white text-sm font-medium text-[#0557D3] ring-1 ring-[#0557D3]/30 disabled:opacity-50"
+              >
+                {busy ? "กำลังส่ง..." : "เปลี่ยนรูป"}
+              </button>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => pickBasketPhoto(o.id, true)}
+                  disabled={busy}
+                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full bg-[#0557D3] text-sm font-medium text-white disabled:opacity-50"
+                >
+                  <Camera className="h-4 w-4" aria-hidden />
+                  {busy ? "กำลังส่ง..." : "ถ่ายรูป"}
+                </button>
+                <button
+                  onClick={() => pickBasketPhoto(o.id, false)}
+                  disabled={busy}
+                  className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full bg-white text-sm font-medium text-[#0557D3] ring-1 ring-[#0557D3]/30 disabled:opacity-50"
+                >
+                  <ImageIcon className="h-4 w-4" aria-hidden />
+                  แกลเลอรี
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="text-[13px] font-medium text-rose-600">หมดเวลาส่งรูป กรุณาติดต่อร้าน</p>
+        )}
+      </div>
+    );
+  };
+
+  /* ===== รีวิว (ออเดอร์ที่เสร็จแล้ว) ===== */
+  const renderReview = (o: OrderItem) => {
+    if (o.status !== "completed") return null;
+    if (o.review)
+      return (
+        <div className="mx-4 mb-4 space-y-1 rounded-2xl bg-[#F8F8F8] p-3 sm:mx-5">
+          <div className="flex items-center justify-between">
+            <span className="text-[13px] text-[#6B6B6B]">รีวิวของคุณ</span>
+            <Stars value={o.review.rating} size={18} />
+          </div>
+          {o.review.comment && (
+            <p className="text-sm text-[#1A1A1A] whitespace-pre-line">{o.review.comment}</p>
+          )}
+        </div>
+      );
+    const draft = reviewDrafts[o.id] ?? { rating: 0, comment: "" };
+    return (
+      <div className="mx-4 mb-4 space-y-2 rounded-2xl bg-[#F8F8F8] p-3 sm:mx-5">
+        <p className="text-sm font-semibold text-[#1A1A1A]">ให้คะแนนบริการครั้งนี้</p>
+        <div className="flex items-center gap-3">
+          <Stars value={draft.rating} onPick={(n) => updateDraft(o.id, { rating: n })} />
+          {draft.rating > 0 && <span className="text-[13px] text-[#0557D3]">{RATING_TEXT[draft.rating]}</span>}
+        </div>
+        {draft.rating > 0 && (
+          <>
+            <textarea
+              value={draft.comment}
+              onChange={(e) => updateDraft(o.id, { comment: e.target.value })}
+              maxLength={500}
+              rows={3}
+              placeholder="เขียนความคิดเห็นเพิ่มเติม (ไม่บังคับ)"
+              className="w-full rounded-xl bg-white px-3 py-2 text-sm ring-1 ring-slate-200 focus:outline-none focus:ring-[#0557D3]/40"
+            />
+            <button
+              onClick={() => submitReview(o.id)}
+              disabled={reviewingId === o.id}
+              className="h-11 w-full rounded-full bg-[#0557D3] text-sm font-medium text-white disabled:opacity-50"
+            >
+              {reviewingId === o.id ? "กำลังส่ง..." : "ส่งรีวิว"}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  /* ===== รายละเอียด (กดดู) ===== */
+  const renderDetails = (o: OrderItem) => {
+    const bedding = isBeddingOrder(o.addons);
+    const lines = basketLines(o.addons?.baskets);
+    const supplies = suppliesSummary(o.addons?.baskets);
+    const isBooking = o.order_type === "booking";
+    const mapUrl = safeUrl(o.delivery?.google_map_link);
+    const coupon = couponFromReason(o.discount_reason);
+    const discount = Number(o.discount_amount ?? 0);
+    const wash = Number(o.wash_price ?? 0);
+    const dry = Number(o.dry_price ?? 0);
+    // แยกค่าซัก/ค่าอบได้เมื่อผลรวมตรงกับค่าบริการ (ออเดอร์เก่าไม่มีสองช่องนี้)
+    const splitWashDry = !bedding && wash + dry > 0 && Math.abs(wash + dry - Number(o.base_price ?? 0)) < 1;
+
+    return (
+      <div id={`order-${o.id}-details`} className="space-y-3 border-t border-slate-100 bg-[#FAFBFD] p-4 sm:p-5">
+        <Section title={bedding ? "รายการซักเครื่องนอน" : "รายการซัก"}>
+          {bedding ? (
+            <ul className="space-y-1 text-sm text-[#1A1A1A]">
+              {describeBedding((o.addons as any).bedding).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : lines.length === 0 ? (
+            <p className="text-sm text-[#6B6B6B]">ไม่มีรายการ</p>
+          ) : (
+            <>
+              <ul className="space-y-2">
+                {lines.map((l, i) => (
+                  <li key={i} className="flex items-start justify-between gap-3 rounded-xl bg-[#F8F8F8] p-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-medium text-[#1A1A1A]">
+                        ตะกร้า {i + 1} · ไซซ์ {l.size}
+                        {l.sizeDesc && <span className="font-normal text-[#6B6B6B]"> ({l.sizeDesc})</span>}
+                      </p>
+                      <p className="text-[13px] text-[#4A4A4A]">บริการ: {l.service}</p>
+                      <p className="text-[13px] text-[#4A4A4A]">
+                        น้ำยา: {l.supplies.length ? l.supplies.join(", ") : "ไม่ได้สั่งเพิ่ม"}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs font-semibold text-[#0B3D91] ring-1 ring-slate-200">
+                      ×{l.qty}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2.5 text-[13px] text-[#4A4A4A]">
+                <span className="text-[#6B6B6B]">น้ำยาที่สั่งทั้งหมด: </span>
+                {supplies.length
+                  ? supplies.map((s, i) => (
+                      <span key={s.name}>
+                        {i > 0 && " · "}
+                        <span className="whitespace-nowrap">
+                          {s.name} {s.qty} ตะกร้า
+                        </span>
+                      </span>
+                    ))
+                  : "ไม่ได้สั่งน้ำยาเพิ่ม"}
+              </p>
+            </>
+          )}
+        </Section>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Section title="ข้อมูลที่กรอก">
+            <dl className="divide-y divide-slate-100">
+              <Field label="ชื่อ">{o.contact_name || "—"}</Field>
+              <Field label="เบอร์โทร">
+                {o.contact_phone ? (
+                  <a href={`tel:${o.contact_phone}`} className="text-[#0557D3] underline-offset-2 hover:underline">
+                    {formatPhone(o.contact_phone)}
+                  </a>
+                ) : (
+                  "—"
+                )}
+              </Field>
+              <Field label="ที่อยู่">
+                <span className="whitespace-pre-line">{o.delivery?.address || "—"}</span>
+              </Field>
+              {mapUrl && (
+                <Field label="แผนที่">
+                  <a
+                    href={mapUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[#0557D3] underline-offset-2 hover:underline"
+                  >
+                    <MapPin className="h-3.5 w-3.5" aria-hidden /> เปิด Google Maps
+                  </a>
+                </Field>
+              )}
+              <Field label="หมายเหตุ">
+                <span className="whitespace-pre-line">{o.note || "—"}</span>
+              </Field>
+            </dl>
+          </Section>
+
+          <Section title="การรับ-ส่ง">
+            <dl className="divide-y divide-slate-100">
+              <Field label="พื้นที่บริการ">{o.shop?.name || "—"}</Field>
+              <Field label="รูปแบบ">{isBooking ? "จองรอบ" : "สั่งด่วน"}</Field>
+              {isBooking && o.scheduled_date && <Field label="วันรับผ้า">{thaiLongDate(o.scheduled_date)}</Field>}
+              {isBooking && o.shop && (
+                <Field label="ช่วงเวลา">
+                  <span className="whitespace-nowrap">
+                    {o.pickup_slot ? slotLabel(o.shop, o.pickup_slot) : String(o.shop.pickup_time).slice(0, 5)} น.
+                  </span>
+                </Field>
+              )}
+              <Field label="วิธีรับ-ส่ง">{deliveryModeLabel(o.delivery?.mode)}</Field>
+            </dl>
+          </Section>
+        </div>
+
+        <Section title="ค่าบริการ">
+          <div className="divide-y divide-slate-100">
+            <div className="pb-1.5">
+              {bedding ? (
+                <PriceRow label="ค่าซักเครื่องนอน" value={baht(o.base_price)} />
+              ) : splitWashDry ? (
+                <>
+                  <PriceRow label="ค่าซัก" value={baht(wash)} />
+                  <PriceRow label="ค่าอบ" value={baht(dry)} />
+                </>
+              ) : (
+                <PriceRow label="ค่าซัก/อบ" value={baht(o.base_price)} />
+              )}
+              <PriceRow label="ค่าน้ำยา" value={baht(o.supplies_total)} />
+              <PriceRow label="ค่าส่ง" value={baht(o.delivery_fee)} />
+              <PriceRow label="ค่าธรรมเนียมระบบ" value={baht(o.platform_fee)} />
+              {discount > 0 && (
+                <PriceRow
+                  label={
+                    <>
+                      ส่วนลด
+                      {o.discount_reason && (
+                        <span className="block text-xs text-[#6B6B6B]">{o.discount_reason}</span>
+                      )}
+                    </>
+                  }
+                  value={`−${baht(discount)}`}
+                />
+              )}
+              <PriceRow label="คูปอง" value={coupon ?? "ไม่ได้ใช้"} />
+            </div>
+            <div className="pt-1.5">
+              <PriceRow label="ยอดชำระ" value={baht(orderTotal(o))} strong />
+            </div>
+          </div>
+        </Section>
+
+        {(o.status === "pending" || o.status === "accepted") && (
+          <button
+            onClick={() => cancelOrder(o.id)}
+            disabled={cancellingId === o.id}
+            className="h-11 w-full rounded-full bg-white text-sm font-medium text-rose-600 ring-1 ring-rose-200 transition hover:bg-rose-50 disabled:opacity-50"
+          >
+            {cancellingId === o.id ? "กำลังยกเลิก..." : "ยกเลิกออเดอร์"}
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div className="bg-white text-slate-900 min-h-screen">
-      <header className="sticky top-0 bg-white/90 backdrop-blur px-5 pt-5 pb-3 flex justify-center items-center border-b border-slate-100 shadow-sm">
-        <h1 className="text-base font-semibold text-blue-500 text-center">
-          ประวัติออเดอร์
-        </h1>
+    <div className="min-h-screen bg-[#F8F8F8] text-[#1A1A1A]">
+      <header className="sticky top-0 z-30 border-b border-slate-100 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-14 max-w-2xl items-center justify-center px-4">
+          <h1 className="text-base font-semibold text-[#0B3D91]">ประวัติออเดอร์</h1>
+        </div>
       </header>
 
-      <main className="p-5 pb-20">
+      <main className="mx-auto max-w-2xl px-4 pt-4 pb-28">
         <input
           ref={photoInputRef}
           type="file"
@@ -474,242 +696,171 @@ export default function HistoryOrders() {
           }}
         />
         {orders.length === 0 ? (
-          <div className="text-center py-16">
-            <h3 className="text-sm font-medium">ยังไม่มีประวัติออเดอร์</h3>
-            <p className="text-xs text-slate-500 mt-1">
-              เริ่มสั่งซักเพื่อให้แสดงรายการที่นี่
-            </p>
+          <div className="rounded-[20px] bg-white px-6 py-14 text-center shadow-[0_2px_12px_rgba(5,87,211,0.08)]">
+            <div className="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-[#EEF4FE]">
+              <ShoppingBasket className="h-7 w-7 text-[#0557D3]" aria-hidden />
+            </div>
+            <h2 className="text-base font-semibold text-[#1A1A1A]">ยังไม่มีประวัติออเดอร์</h2>
+            <p className="mt-1 text-sm text-[#6B6B6B]">เริ่มสั่งซักเพื่อให้แสดงรายการที่นี่</p>
             <button
               onClick={() => (window.location.href = "/")}
-              className="mt-4 h-11 px-6 rounded-2xl bg-blue-500 text-white"
+              className="mt-5 h-11 rounded-full bg-[#0557D3] px-6 text-sm font-medium text-white"
             >
-              สั่งซักเลย
+              สั่งซักผ้า
             </button>
           </div>
         ) : (
-          <div className="space-y-4">
-            {orders.map((o) => {
-              const pill = statusBadge(o.status);
-              const baskets = (o.addons?.baskets ?? []) as Basket[];
-              const isOpen = !!openRows[o.id];
+          <>
+            <p className="mb-3 px-1 text-[13px] text-[#6B6B6B]">ทั้งหมด {orders.length} ออเดอร์</p>
+            <ul className="space-y-4">
+              {orders.map((o) => {
+                const status = statusInfo(o.status);
+                const isOpen = !!openRows[o.id];
+                const isBooking = o.order_type === "booking";
+                const photo = o.addons?.basket_photo_url;
+                const bedding = isBeddingOrder(o.addons);
+                const lines = basketLines(o.addons?.baskets);
+                const coupon = couponFromReason(o.discount_reason);
+                const discount = Number(o.discount_amount ?? 0);
 
-              // ราคาของร้านที่รับออเดอร์นี้ (ออเดอร์เก่าก่อนมีหลายร้าน = มทส.)
-              const shopPrices =
-                basePrices?.filter((p) => (p.shop_id ?? "sut") === (o.shop_id ?? "sut")) ?? null;
-
-              const detailed = baskets.map((b, idx) => {
-                const q = Number(b.qty ?? 1);
-                const { wash, dry } = computeWashDry(b, shopPrices);
-                const soft = calculatePerSupply(b.size || "", Boolean(b.softener));
-                const det = calculatePerSupply(b.size || "", Boolean(b.detergent));
-                const supplies = soft + det;
-                const shipShare = getDeliveryShare(o, idx, baskets.length);
-                const subtotal = (wash + dry + supplies) * q + shipShare;
-                return { q, wash, dry, supplies, shipShare, subtotal };
-              });
-
-              return (
-                <div key={o.id} className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 hover:shadow-md transition-shadow">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <div className="font-medium">
-                        {o.order_number || `#${o.id.slice(0, 8)}`}
-                      </div>
-                      <div className="text-xs text-slate-500">{formatDate(o.created_at)}</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`px-2 py-1 text-[11px] rounded-full ${pill.cls}`}>
-                        {pill.text}
-                      </span>
-                      <button
-                        onClick={() => toggleRow(o.id)}
-                        className="h-8 w-8 grid place-items-center rounded-full text-slate-500 hover:bg-slate-100"
-                      >
-                        <svg
-                          className={`h-4 w-4 transition-transform ${isOpen ? "rotate-180" : ""}`}
-                          viewBox="0 0 20 20"
-                          fill="currentColor"
-                        >
-                          <path d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 10.94l3.71-3.71a.75.75 0 1 1 1.06 1.06l-4.24 4.24a.75.75 0 0 1-1.06 0L5.21 8.29a.75.75 0 0 1 .02-1.08z"/>
-                        </svg>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* รูปตะกร้าของออเดอร์จองรอบ: ส่งได้ทันทีหลังสั่ง ถึงก่อนเวลารับ (เตือนให้วางผ้าใกล้เวลารับ) */}
-                  {o.order_type === "booking" &&
-                    o.scheduled_date &&
-                    o.shop &&
-                    (o.status === "pending" || o.status === "accepted") &&
-                    (() => {
-                      const w = photoWindow(o.scheduled_date, o.shop, new Date(now), o.pickup_slot ?? null);
-                      const url = o.addons?.basket_photo_url;
-                      const busy = uploadingId === o.id;
-                      return (
-                        <div className="mt-3 rounded-xl border border-blue-100 bg-blue-50/50 p-3 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-medium text-slate-700">รูปตะกร้า</span>
-                            <span className="text-[11px] text-slate-500">
-                              รอบรับ {thaiLongDate(o.scheduled_date)} ·{" "}
-                              {o.pickup_slot
-                                ? slotLabel(o.shop, o.pickup_slot)
-                                : String(o.shop.pickup_time).slice(0, 5)}{" "}
-                              น.
+                return (
+                  <li
+                    key={o.id}
+                    className="overflow-hidden rounded-[20px] rounded-br-[32px] bg-white shadow-[0_2px_12px_rgba(5,87,211,0.08)]"
+                  >
+                    <div className="p-4 sm:p-5">
+                      {/* หัวการ์ด: รูปตะกร้า + เลขออเดอร์ + สถานะ */}
+                      <div className="flex gap-3">
+                        {photo ? (
+                          <a
+                            href={photo}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label="ดูรูปตะกร้าขนาดเต็ม"
+                            className="shrink-0"
+                          >
+                            <img
+                              src={photo}
+                              alt="รูปตะกร้าผ้า"
+                              className="h-16 w-16 rounded-2xl object-cover ring-1 ring-slate-100 sm:h-20 sm:w-20"
+                            />
+                          </a>
+                        ) : (
+                          <div
+                            role="img"
+                            aria-label="ยังไม่มีรูปตะกร้า"
+                            className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-[#EEF4FE] sm:h-20 sm:w-20"
+                          >
+                            <ShoppingBasket className="h-7 w-7 text-[#0557D3]" aria-hidden />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h2 className="truncate text-base font-semibold text-[#1A1A1A]">
+                                {o.order_number || `#${o.id.slice(0, 8)}`}
+                              </h2>
+                              <p className="text-[13px] text-[#6B6B6B]">
+                                สั่งเมื่อ <OrderDate ts={o.created_at} />
+                              </p>
+                            </div>
+                            <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${TONE_CLS[status.tone]}`}>
+                              {status.text}
                             </span>
                           </div>
-                          {url && (
-                            <img src={url} alt="รูปตะกร้า" className="w-full max-h-56 rounded-lg object-cover" />
-                          )}
-                          {w.state === "open" && (
-                            <>
-                              <BasketDropNotice />
-                              <p className="text-xs text-slate-600">
-                                ส่งหรือเปลี่ยนรูปได้ถึง {thaiTime(w.closesAt)} น. ของวันรับผ้า
-                              </p>
-                              {url ? (
-                                <button
-                                  onClick={() => pickBasketPhoto(o.id, false)}
-                                  disabled={busy}
-                                  className="w-full h-10 rounded-xl bg-white text-sm font-medium text-blue-600 ring-1 ring-blue-200 disabled:opacity-50"
-                                >
-                                  {busy ? "กำลังส่ง..." : "เปลี่ยนรูป"}
-                                </button>
-                              ) : (
-                                <div className="flex gap-2">
-                                  <button
-                                    onClick={() => pickBasketPhoto(o.id, true)}
-                                    disabled={busy}
-                                    className="flex-1 h-10 rounded-xl bg-blue-500 text-sm font-medium text-white disabled:opacity-50"
-                                  >
-                                    {busy ? "กำลังส่ง..." : "กล้อง"}
-                                  </button>
-                                  <button
-                                    onClick={() => pickBasketPhoto(o.id, false)}
-                                    disabled={busy}
-                                    className="flex-1 h-10 rounded-xl bg-white text-sm font-medium text-blue-600 ring-1 ring-blue-200 disabled:opacity-50"
-                                  >
-                                    แกลเลอรี
-                                  </button>
-                                </div>
-                              )}
-                            </>
-                          )}
-                          {w.state === "closed" && !url && (
-                            <p className="text-xs font-medium text-rose-600">หมดเวลาส่งรูป กรุณาติดต่อร้าน</p>
-                          )}
-                        </div>
-                      );
-                    })()}
-
-                  {o.status === "completed" && (
-                    <div className="mt-3 rounded-xl border border-amber-100 bg-amber-50/50 p-3">
-                      {o.review ? (
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs text-slate-500">รีวิวของคุณ</span>
-                            <Stars value={o.review.rating} size={18} />
-                          </div>
-                          {o.review.comment && (
-                            <p className="text-sm text-slate-700 whitespace-pre-line">
-                              {o.review.comment}
-                            </p>
-                          )}
-                        </div>
-                      ) : (
-                        (() => {
-                          const draft = reviewDrafts[o.id] ?? { rating: 0, comment: "" };
-                          return (
-                            <div className="space-y-2">
-                              <p className="text-sm font-medium text-slate-700">
-                                ให้คะแนนบริการครั้งนี้
-                              </p>
-                              <div className="flex items-center gap-3">
-                                <Stars
-                                  value={draft.rating}
-                                  onPick={(n) => updateDraft(o.id, { rating: n })}
-                                />
-                                {draft.rating > 0 && (
-                                  <span className="text-xs text-amber-700">
-                                    {RATING_TEXT[draft.rating]}
-                                  </span>
-                                )}
-                              </div>
-                              {draft.rating > 0 && (
-                                <>
-                                  <textarea
-                                    value={draft.comment}
-                                    onChange={(e) => updateDraft(o.id, { comment: e.target.value })}
-                                    maxLength={500}
-                                    rows={3}
-                                    placeholder="เขียนความคิดเห็นเพิ่มเติม (ไม่บังคับ)"
-                                    className="w-full rounded-xl bg-white px-3 py-2 text-sm ring-1 ring-slate-200 focus:outline-none focus:ring-amber-300"
-                                  />
-                                  <button
-                                    onClick={() => submitReview(o.id)}
-                                    disabled={reviewingId === o.id}
-                                    className="w-full h-10 rounded-xl bg-amber-500 text-white text-sm font-medium disabled:bg-amber-300 hover:bg-amber-600 transition"
-                                  >
-                                    {reviewingId === o.id ? "กำลังส่ง..." : "ส่งรีวิว"}
-                                  </button>
-                                </>
-                              )}
-                            </div>
-                          );
-                        })()
-                      )}
-                    </div>
-                  )}
-
-                  {isOpen && (
-                    <div className="mt-3 space-y-3">
-                      {isBeddingOrder(o.addons) ? (
-                        <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-2 border border-slate-100">
-                          <div className="font-medium">🛏️ ซักเครื่องนอน</div>
-                          <ul className="pl-3 text-xs text-slate-600 space-y-0.5">
-                            {describeBedding((o.addons as any).bedding).map((line) => (
-                              <li key={line}>• {line}</li>
-                            ))}
-                          </ul>
-                          <div className="border-t pt-2 pl-3 text-xs text-slate-600">
-                            <div>ค่าซักเครื่องนอน: {formatBaht(o.base_price)}</div>
-                            <div>ค่าน้ำยา: {formatBaht(o.supplies_total)}</div>
-                            <div>ค่าส่ง: {formatBaht(o.delivery_fee)}</div>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            <Chip
+                              icon={
+                                isBooking ? (
+                                  <CalendarClock className="h-3.5 w-3.5" aria-hidden />
+                                ) : (
+                                  <Zap className="h-3.5 w-3.5" aria-hidden />
+                                )
+                              }
+                            >
+                              {isBooking ? "จองรอบ" : "สั่งด่วน"}
+                            </Chip>
+                            {o.shop?.name && <Chip icon={<MapPin className="h-3.5 w-3.5" aria-hidden />}>{o.shop.name}</Chip>}
                           </div>
                         </div>
-                      ) : (
-                      <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-2 border border-slate-100">
-                        {detailed.map((r, i) => (
-                          <div key={i} className="border-b pb-2">
-                            <div className="flex justify-between">
-                              <span>ตะกร้า {i + 1}</span>
-                              <span>{formatBaht(r.subtotal)}</span>
-                            </div>
-                            <div className="pl-3 text-xs text-slate-600">
-                              <div>ค่าซัก: {formatBaht(r.wash)}</div>
-                              <div>ค่าอบ: {formatBaht(r.dry)}</div>
-                              <div>ค่าน้ำยา: {formatBaht(r.supplies)}</div>
-                              <div>ค่าส่งเฉลี่ย: {formatBaht(r.shipShare)}</div>
-                            </div>
-                          </div>
-                        ))}
                       </div>
+
+                      {/* วัน/รอบรับผ้าของออเดอร์จอง */}
+                      {isBooking && o.scheduled_date && (
+                        <p className="mt-3 flex items-start gap-2 rounded-xl bg-[#EEF4FE] px-3 py-2 text-[13px] text-[#0B3D91]">
+                          <CalendarClock className="mt-0.5 h-4 w-4 shrink-0 text-[#0557D3]" aria-hidden />
+                          <span>
+                            รับผ้า {thaiLongDate(o.scheduled_date)}
+                            {o.shop && (
+                              <>
+                                {" · "}
+                                <span className="whitespace-nowrap">
+                                  {o.pickup_slot ? slotLabel(o.shop, o.pickup_slot) : String(o.shop.pickup_time).slice(0, 5)} น.
+                                </span>
+                              </>
+                            )}
+                          </span>
+                        </p>
                       )}
 
-                      {(o.status === "pending" || o.status === "accepted") && (
-                        <button
-                          onClick={() => cancelOrder(o.id)}
-                          disabled={cancellingId === o.id}
-                          className="w-full h-10 rounded-xl bg-rose-500 text-white text-sm font-medium disabled:bg-rose-300 disabled:cursor-not-allowed hover:bg-rose-600 transition"
-                        >
-                          {cancellingId === o.id ? "กำลังยกเลิก..." : "ยกเลิกออเดอร์"}
-                        </button>
-                      )}
+                      {/* สรุปรายการ: ไซซ์ · บริการ × จำนวน */}
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {bedding ? (
+                          <Chip>
+                            ซักเครื่องนอน ·{" "}
+                            {describeBedding((o.addons as any).bedding).filter((l) => !l.startsWith("น้ำยา")).length} รายการ
+                          </Chip>
+                        ) : (
+                          lines.map((l, i) => (
+                            <Chip key={i}>
+                              <b className="font-semibold text-[#0B3D91]">{l.size}</b> · {l.service} ×{l.qty}
+                            </Chip>
+                          ))
+                        )}
+                      </div>
+
+                      {/* ยอดชำระ + ส่วนลด/คูปอง */}
+                      <div className="mt-3 flex items-end justify-between gap-3 border-t border-slate-100 pt-3">
+                        <div className="min-w-0">
+                          {coupon ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#EEF4FE] px-2.5 py-1 text-xs font-medium text-[#0557D3]">
+                              <Ticket className="h-3.5 w-3.5" aria-hidden /> คูปอง {coupon} · −{baht(discount)}
+                            </span>
+                          ) : discount > 0 ? (
+                            <span className="text-xs text-[#6B6B6B]">ส่วนลด −{baht(discount)}</span>
+                          ) : null}
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="text-xs text-[#6B6B6B]">ยอดชำระ</p>
+                          <p className="text-lg font-semibold leading-tight text-[#0B3D91] tabular-nums">
+                            {baht(orderTotal(o))}
+                          </p>
+                        </div>
+                      </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+
+                    {renderPhotoBox(o)}
+                    {renderReview(o)}
+                    {isOpen && renderDetails(o)}
+
+                    <button
+                      type="button"
+                      onClick={() => toggleRow(o.id)}
+                      aria-expanded={isOpen}
+                      aria-controls={`order-${o.id}-details`}
+                      className="flex h-12 w-full items-center justify-center gap-1 border-t border-slate-100 text-sm font-medium text-[#0557D3] transition-colors hover:bg-[#F8FAFF] focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#0B3D91]"
+                    >
+                      {isOpen ? "ซ่อนรายละเอียด" : "ดูรายละเอียด"}
+                      <ChevronDown
+                        className={`h-4 w-4 motion-safe:transition-transform ${isOpen ? "rotate-180" : ""}`}
+                        aria-hidden
+                      />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
         )}
       </main>
     </div>

@@ -142,11 +142,11 @@ export default function AdminDispatchPage() {
     }
   };
 
-  // Load orders via API
-  const loadOrders = async () => {
+  // Load orders via API (silent = ดึงซ้ำเบื้องหลัง: ไม่โชว์โหลด และถ้าพลาดไม่ล้างรายการเดิม)
+  const loadOrders = async (silent = false) => {
     if (loadingRef.current) return;
     loadingRef.current = true;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const token = sessionStorage.getItem("admin_token") || "";
       const resp = await fetch(`/api/admin/orders`, {
@@ -158,10 +158,10 @@ export default function AdminDispatchPage() {
       setOrders(json.data || []);
     } catch (err) {
       console.error("Exception loading orders:", err);
-      setOrders([]);
+      if (!silent) setOrders([]);
     } finally {
       loadingRef.current = false;
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -360,47 +360,20 @@ export default function AdminDispatchPage() {
     }
   };
 
-  // ✅ Realtime subscription สำหรับ orders
+  // อัปเดตออเดอร์: ดึงผ่าน API แอดมินทุก 15 วินาทีตอนเปิดแท็บอยู่ + ทันทีที่กลับมาที่แท็บ
+  // (ไม่ใช้ realtime ของ Supabase เพราะต้องให้ anon key อ่านตาราง orders ได้ = ใครก็อ่านออเดอร์ทุกคนได้)
   useEffect(() => {
     if (!authOk) return;
-
-    console.log("🔔 [Admin] กำลังตั้งค่า Realtime subscription สำหรับ orders");
-
-    const ordersChannel = supa
-      .channel("admin-orders")
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "orders",
-        },
-        async (payload) => {
-          console.log("📬 [Admin] ได้รับการอัพเดท order:", payload);
-
-          if (payload.eventType === "INSERT") {
-            const newOrder = payload.new as OrderItem;
-            setOrders((prev) => [newOrder, ...prev]);
-            // แจ้ง Discord ส่งจาก /api/orders ที่เดียว (ห้ามส่งซ้ำจากหน้านี้ ไม่งั้นได้ข้อความซ้ำทุกแท็บแอดมินที่เปิด)
-          } else if (payload.eventType === "UPDATE") {
-            const updatedOrder = payload.new as OrderItem;
-            setOrders((prev) =>
-              prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
-            );
-          } else if (payload.eventType === "DELETE") {
-            const deletedId = payload.old.id;
-            setOrders((prev) => prev.filter((o) => o.id !== deletedId));
-          }
-        }
-      )
-      .subscribe((status) => {
-        console.log("🔔 [Admin] Orders subscription status:", status);
-      });
-
-    return () => {
-      console.log("🔕 [Admin] ปิด orders subscription");
-      supa.removeChannel(ordersChannel);
+    const refresh = () => {
+      if (document.visibilityState === "visible") loadOrders(true);
     };
+    const t = setInterval(refresh, 15_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authOk]);
 
   // ✅ Realtime subscription สำหรับ reports
