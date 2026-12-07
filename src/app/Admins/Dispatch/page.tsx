@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { supa } from "@/app/lib/supabaseClient";
 import { beddingSupplies, describeBedding, isBeddingOrder } from "@/app/lib/bedding";
 import ShopSettingsEditor from "@/app/components/ShopSettingsEditor";
-import { bangkokToday, isMissingBasketPhoto, type Shop } from "@/app/lib/shops";
+import { bangkokToday, isMissingBasketPhoto, slotLabel, type PickupSlot, type Shop } from "@/app/lib/shops";
 import { sizeOpenBlocker } from "@/app/lib/pricing";
 import {
   Clipboard, Check, X, Phone, MapPin, User, ArrowLeft,
@@ -41,6 +41,7 @@ type OrderItem = {
   addons?: any;
   order_type?: 'normal' | 'booking' | string | null;
   scheduled_date?: string | null;
+  pickup_slot?: PickupSlot | null;
   shop_id?: string | null;
   deleted_at?: string | null;
 };
@@ -191,6 +192,11 @@ export default function AdminDispatchPage() {
 
   // ชื่อร้านของออเดอร์ (ออเดอร์เก่าก่อนมีหลายร้าน = มทส.)
   const shopName = (id?: string | null) => adminShops.find((s) => s.id === (id || "sut"))?.name ?? (id || "sut");
+  // "รอบเช้า 09:00–12:00" ของออเดอร์จองรอบ (ออเดอร์เก่าก่อนมีรอบ = ว่าง)
+  const orderSlotLabel = (o: { shop_id?: string | null; pickup_slot?: PickupSlot | null }) => {
+    const sh = adminShops.find((s) => s.id === (o.shop_id || "sut"));
+    return o.pickup_slot && sh ? slotLabel(sh, o.pickup_slot) : "";
+  };
 
   const loadAdminShops = async () => {
     const token = sessionStorage.getItem("admin_token") || "";
@@ -696,7 +702,7 @@ const shareOrder = async (order: OrderItem) => {
 🆕 ออเดอร์ใหม่!
 Order: ${order.order_number || `#${order.id.slice(0, 8)}`}
 ร้าน: ${shopName(order.shop_id)}
-ประเภท: ${order.order_type === 'booking' ? `📅 จองรอบ (${order.scheduled_date ? new Date(order.scheduled_date).toLocaleDateString('th-TH') : '-'})` : '⚡ สั่งด่วน'}
+ประเภท: ${order.order_type === 'booking' ? `📅 จองรอบ (${order.scheduled_date ? new Date(order.scheduled_date).toLocaleDateString('th-TH') : '-'}${orderSlotLabel(order) ? ` · ${orderSlotLabel(order)}` : ''})` : '⚡ สั่งด่วน'}
 ${deliveryMode}
 
 👤 ข้อมูลลูกค้า
@@ -1528,7 +1534,7 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                           <div className="text-[11px] text-slate-500">{timeAgo}</div>
                           {o.order_type === 'booking' && o.scheduled_date && (
                              <div className="text-[10px] text-purple-600 font-medium">
-                               รอบรับ: {new Date(o.scheduled_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit'})}
+                               รอบรับ: {new Date(o.scheduled_date).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit'})}{orderSlotLabel(o) && ` · ${orderSlotLabel(o)}`}
                              </div>
                           )}
                         </div>

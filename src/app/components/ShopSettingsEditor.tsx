@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import { Clock } from "lucide-react";
 import Swal from "sweetalert2";
 import { getShopStatus } from "@/app/lib/shopHours";
-import type { Shop } from "@/app/lib/shops";
+import { SLOT_NAMES, shopSlots, type Shop } from "@/app/lib/shops";
 
 /* ===== ตั้งค่าร้าน (ใช้ในหน้า Dispatch > บริการ) =====
-   ชื่อร้าน, เปิด/ปิดร้าน, เวลาทำการ, เวลารับรอบ, เวลาปิดรับรูปตะกร้า */
+   ชื่อร้าน, เปิด/ปิดร้าน, เวลาทำการ, ช่วงเวลารอบเช้า/บ่าย, เวลาปิดรับรูปตะกร้า */
 
 const hhmm = (t: string) => String(t).slice(0, 5);
 const minus = (t: string, min: number) => {
@@ -29,6 +29,10 @@ export default function ShopSettingsEditor({ shop, onSaved }: Props) {
       open_time: hhmm(shop.open_time),
       close_time: hhmm(shop.close_time),
       pickup_time: hhmm(shop.pickup_time),
+      morning_start: hhmm(shop.morning_start),
+      morning_end: hhmm(shop.morning_end),
+      afternoon_start: hhmm(shop.afternoon_start),
+      afternoon_end: hhmm(shop.afternoon_end),
     });
   }, [shop]);
 
@@ -114,13 +118,47 @@ export default function ShopSettingsEditor({ shop, onSaved }: Props) {
             />
           </label>
         </div>
+        {/* รอบเช้า / รอบบ่าย — ไรเดอร์เข้ารับภายในช่วงนี้ ใช้กับทุกวันรอบ */}
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-slate-600">ช่วงเวลาเข้ารับ (จองรอบ)</p>
+          {(["morning", "afternoon"] as const).map((slot) => {
+            const on = form[`${slot}_enabled`];
+            return (
+              <div key={slot} className="grid grid-cols-[88px_1fr_1fr] items-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => set(`${slot}_enabled`, !on)}
+                  className={`h-[38px] rounded-xl text-xs font-bold ${on ? "bg-emerald-500 text-white" : "bg-slate-200 text-slate-600"}`}
+                >
+                  {SLOT_NAMES[slot]} {on ? "เปิด" : "ปิด"}
+                </button>
+                <label className="text-xs text-slate-500 space-y-1">
+                  <span>เริ่ม</span>
+                  <input
+                    type="time"
+                    disabled={!on}
+                    value={form[`${slot}_start`]}
+                    onChange={(e) => set(`${slot}_start`, e.target.value)}
+                    className={`${input} disabled:opacity-40`}
+                  />
+                </label>
+                <label className="text-xs text-slate-500 space-y-1">
+                  <span>ถึง</span>
+                  <input
+                    type="time"
+                    disabled={!on}
+                    value={form[`${slot}_end`]}
+                    onChange={(e) => set(`${slot}_end`, e.target.value)}
+                    className={`${input} disabled:opacity-40`}
+                  />
+                </label>
+              </div>
+            );
+          })}
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs text-slate-500 space-y-1">
-            <span>เวลารับผ้าในวันรอบ</span>
-            <input type="time" value={form.pickup_time} onChange={(e) => set("pickup_time", e.target.value)} className={input} />
-          </label>
-          <label className="text-xs text-slate-500 space-y-1">
-            <span>ปิดรับรูปตะกร้าก่อนเวลารับ (นาที)</span>
+            <span>ปิดรับรูปตะกร้าก่อนรอบเริ่ม (นาที)</span>
             <input
               type="number"
               min={0}
@@ -131,11 +169,16 @@ export default function ShopSettingsEditor({ shop, onSaved }: Props) {
             />
           </label>
         </div>
-        <p className="text-xs text-slate-600">
-          ลูกค้าสั่งได้ <b>{preview.openLabel}–{preview.lastOrderLabel} น.</b> · รอบรับ{" "}
-          <b>{hhmm(form.pickup_time)} น.</b> · ส่งรูปได้ถึง{" "}
-          <b>{minus(form.pickup_time, Number(form.photo_cutoff_minutes) || 0)} น.</b>
-        </p>
+        <div className="text-xs text-slate-600 space-y-0.5">
+          <p>
+            ลูกค้าสั่งได้ <b>{preview.openLabel}–{preview.lastOrderLabel} น.</b>
+          </p>
+          {shopSlots(form).map((x) => (
+            <p key={x.slot}>
+              {x.label} น. · ส่งรูปได้ถึง <b>{minus(x.start, Number(form.photo_cutoff_minutes) || 0)} น.</b>
+            </p>
+          ))}
+        </div>
         <button
           onClick={save}
           disabled={saving}
