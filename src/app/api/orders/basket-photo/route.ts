@@ -4,6 +4,7 @@ import { checkBasketPhotoUpload } from "@/app/lib/orderRules";
 import { loadShop } from "@/app/lib/shopsServer";
 import { sendDiscordNotification } from "@/app/lib/discord";
 import { BUCKET_BASKETS, publicBucketPrefix } from "@/app/lib/buckets";
+import { requireLineUser } from "@/app/lib/lineAuthServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,14 +12,19 @@ export const dynamic = "force-dynamic";
 /* ===== API: ลูกค้าส่งรูปตะกร้าของออเดอร์จองรอบ (ส่งได้ทันทีหลังสั่ง ถึงก่อนรอบเริ่ม) ===== */
 export async function POST(req: Request) {
   try {
+    // เจ้าของออเดอร์ = ลูกค้าที่ LINE ยืนยัน token แล้ว (ไม่เชื่อ user_id ที่ส่งมา)
+    const auth = await requireLineUser(req);
+    if (!auth.ok) return auth.response;
+    if (!auth.userId) return NextResponse.json({ error: "forbidden", message: "ไม่ใช่ออเดอร์ของคุณ" }, { status: 403 });
+
     const supa = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.SUPABASE_SERVICE_ROLE_KEY!,
       { auth: { persistSession: false } },
     );
 
-    const { order_id, user_id, photo_url } = await req.json();
-    if (!order_id || !user_id || typeof photo_url !== "string") {
+    const { order_id, photo_url } = await req.json();
+    if (!order_id || typeof photo_url !== "string") {
       return NextResponse.json({ error: "missing_fields", message: "ข้อมูลไม่ครบ" }, { status: 400 });
     }
 
@@ -34,7 +40,7 @@ export async function POST(req: Request) {
 
     const err = checkBasketPhotoUpload({
       order,
-      userId: String(user_id),
+      userId: auth.userId,
       shop,
       photoUrl: photo_url,
       allowedPrefix,

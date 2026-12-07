@@ -1,0 +1,23 @@
+import { NextResponse } from "next/server";
+import { supaAdmin } from "./supabaseAdmin";
+import { allowedChannelIds, bearerToken, verifyLineAccessToken, type LineProfile } from "./lineAuth";
+
+export type LineAuth =
+  | { ok: true; line: LineProfile; userId: string | null } // userId = null: ยังไม่เคยสมัคร (ไม่มีแถวใน users)
+  | { ok: false; response: NextResponse };
+
+/* API ฝั่งลูกค้า: ตรวจ "Authorization: Bearer <LINE access token>" แล้วหา user ของเราจาก LINE userId */
+export async function requireLineUser(req: Request): Promise<LineAuth> {
+  const line = await verifyLineAccessToken(bearerToken(req.headers.get("authorization")), allowedChannelIds());
+  if (!line) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "unauthorized", message: "กรุณาเข้าสู่ระบบ LINE ใหม่" },
+        { status: 401, headers: { "Cache-Control": "no-store" } },
+      ),
+    };
+  }
+  const { data } = await supaAdmin.from("users").select("id").eq("line_user_id", line.lineUserId).maybeSingle();
+  return { ok: true, line, userId: data?.id ?? null };
+}

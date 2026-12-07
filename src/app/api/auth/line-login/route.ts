@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { allowedChannelIds, bearerToken, verifyLineAccessToken } from "@/app/lib/lineAuth";
 
 /* =========================
    ✅ เพิ่มตรงนี้ (GET)
@@ -26,9 +27,14 @@ export async function POST(req: Request) {
       { auth: { persistSession: false } }
     );
 
-    const { line_id, name, picture } = await req.json();
-    if (!line_id)
-      return NextResponse.json({ error: "Missing line_id" }, { status: 400 });
+    // ตัวตนมาจาก LINE access token ที่ LINE ยืนยันแล้วเท่านั้น (line_id ใน body ปลอมได้ จึงไม่ใช้)
+    const line = await verifyLineAccessToken(bearerToken(req.headers.get("authorization")), allowedChannelIds());
+    if (!line)
+      return NextResponse.json({ error: "unauthorized", message: "กรุณาเข้าสู่ระบบ LINE ใหม่" }, { status: 401 });
+    const body = await req.json().catch(() => ({}));
+    const line_id = line.lineUserId;
+    const name = line.name ?? body.name;
+    const picture = line.picture ?? body.picture;
 
     const { data: existing } = await admin
       .from("users")
