@@ -168,7 +168,8 @@ export default function HomePage() {
   const [beddingPrices, setBeddingPrices] = useState<Record<string, number> | null>(null);
   const [note, setNote] = useState("");
   const [consent, setConsent] = useState(false);
-  const [orderType, setOrderType] = useState<"normal" | "booking">("normal");
+  // จองรอบเป็นตัวเลือกหลัก: ไรเดอร์รับผ้าหลายห้องได้ในรอบเดียว (สั่งด่วนยังเลือกได้)
+  const [orderType, setOrderType] = useState<"normal" | "booking">("booking");
   const [scheduledDate, setScheduledDate] = useState<string>("");
   const [pickupSlot, setPickupSlot] = useState<PickupSlot | "">(""); // รอบเช้า/บ่าย ของการจองรอบ
   const [bookingConfigs, setBookingConfigs] = useState<
@@ -998,7 +999,7 @@ export default function HomePage() {
                 </div>
               </fieldset>
 
-              {/* รูปแบบการสั่ง: สั่งด่วน / จองรอบ */}
+              {/* รูปแบบการสั่ง: จองรอบ (หลัก) / สั่งด่วน */}
               <fieldset disabled={formLocked} className={`pt-2 border-t border-slate-100/60 ${lockedCls}`}>
                 <div className="space-y-3 pt-2">
                   <p className="text-sm font-bold text-slate-700 tracking-tight">
@@ -1008,6 +1009,26 @@ export default function HomePage() {
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
+                      aria-pressed={orderType === "booking"}
+                      onClick={() => setOrderType("booking")}
+                      className={`h-11 rounded-xl text-sm font-bold transition-all inline-flex items-center justify-center gap-1.5 ${
+                        orderType === "booking"
+                          ? "bg-[color:var(--tint)] text-white shadow-sm"
+                          : "bg-slate-50 text-slate-500 border border-slate-100"
+                      }`}
+                    >
+                      จองรอบ
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none ${
+                          orderType === "booking" ? "bg-white text-[#0557D3]" : "bg-[#EEF4FE] text-[#0557D3]"
+                        }`}
+                      >
+                        แนะนำ
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={orderType === "normal"}
                       onClick={() => {
                         setOrderType("normal");
                         setScheduledDate("");
@@ -1020,17 +1041,6 @@ export default function HomePage() {
                       }`}
                     >
                       สั่งด่วน
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOrderType("booking")}
-                      className={`h-11 rounded-xl text-sm font-bold transition-all ${
-                        orderType === "booking"
-                          ? "bg-[color:var(--tint)] text-white shadow-sm"
-                          : "bg-slate-50 text-slate-500 border border-slate-100"
-                      }`}
-                    >
-                      จองรอบ
                     </button>
                   </div>
 
@@ -1045,7 +1055,7 @@ export default function HomePage() {
                       </p>
                       {bookingDays.length === 0 ? (
                         <p className="rounded-xl bg-slate-50 px-4 py-3 text-xs text-slate-500">
-                          ขณะนี้ยังไม่มีรอบที่เปิดให้จอง
+                          ขณะนี้ยังไม่มีรอบที่เปิดให้จอง เลือก &quot;สั่งด่วน&quot; แทนได้
                         </p>
                       ) : (
                         <div className="flex gap-2 overflow-x-auto pb-2 snap-x">
@@ -1205,7 +1215,11 @@ export default function HomePage() {
                       ? "เลือกพื้นที่บริการก่อน"
                       : shopClosed
                         ? "ร้านปิดรับออเดอร์"
-                        : "ถัดไป"}
+                        : orderType === "booking" && !scheduledOk
+                          ? "เลือกวันรับผ้าก่อน"
+                          : orderType === "booking" && !slotOk
+                            ? "เลือกช่วงเวลาเข้ารับก่อน"
+                            : "ถัดไป"}
                   </button>
                 </div>
               </div>
