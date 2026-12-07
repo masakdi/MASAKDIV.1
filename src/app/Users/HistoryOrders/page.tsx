@@ -6,6 +6,7 @@ import Swal from "sweetalert2";
 import { supa, BUCKET_BASKETS } from "@/app/lib/supabaseClient";
 import { describeBedding, isBeddingOrder } from "@/app/lib/bedding";
 import { photoWindow, slotLabel, thaiLongDate, thaiTime, type PickupSlot, type Shop } from "@/app/lib/shops";
+import BasketDropNotice from "@/app/components/BasketDropNotice";
 // ถ้าต้องการ toast แนะนำติดตั้ง react-hot-toast (ไม่บังคับ)
 // import { toast } from "react-hot-toast";
 
@@ -40,7 +41,6 @@ type OrderItem = {
     Shop,
     | "name"
     | "pickup_time"
-    | "photo_cutoff_minutes"
     | "morning_enabled"
     | "morning_start"
     | "morning_end"
@@ -536,7 +536,7 @@ export default function HistoryOrders() {
                     </div>
                   </div>
 
-                  {/* รูปตะกร้าของออเดอร์จองรอบ: ส่งได้ตั้งแต่ 00:00 วันรับ ถึงก่อนเวลารับ */}
+                  {/* รูปตะกร้าของออเดอร์จองรอบ: ส่งได้ทันทีหลังสั่ง ถึงก่อนเวลารับ (เตือนให้วางผ้าใกล้เวลารับ) */}
                   {o.order_type === "booking" &&
                     o.scheduled_date &&
                     o.shop &&
@@ -560,14 +560,12 @@ export default function HistoryOrders() {
                           {url && (
                             <img src={url} alt="รูปตะกร้า" className="w-full max-h-56 rounded-lg object-cover" />
                           )}
-                          {w.state === "before" && (
-                            <p className="text-xs text-slate-600">
-                              ส่งรูปได้ตั้งแต่ 00:00 {thaiLongDate(o.scheduled_date)}
-                            </p>
-                          )}
                           {w.state === "open" && (
                             <>
-                              <p className="text-xs text-slate-600">ส่งรูปได้ถึง {thaiTime(w.closesAt)} น.</p>
+                              <BasketDropNotice />
+                              <p className="text-xs text-slate-600">
+                                ส่งหรือเปลี่ยนรูปได้ถึง {thaiTime(w.closesAt)} น. ของวันรับผ้า
+                              </p>
                               {url ? (
                                 <button
                                   onClick={() => pickBasketPhoto(o.id, false)}

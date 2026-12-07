@@ -185,7 +185,7 @@ export async function priceOrderOnServer(
         bedding: { ...bedding, unit_prices: usedUnitPrices(bedding, beddingPrices || {}) },
         basket_photo_url: basketPhotoUrl,
       }
-    : { ...body.addons, baskets, basket_photo_url: basketPhotoUrl }; // จองรอบ: null จนกว่าลูกค้าส่งรูปในวันรับ
+    : { ...body.addons, baskets, basket_photo_url: basketPhotoUrl }; // จองรอบ: แนบตอนสั่งได้ ไม่แนบ = null จนกว่าลูกค้าส่งในหน้าประวัติ
 
   return {
     ok: true,

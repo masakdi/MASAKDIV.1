@@ -7,14 +7,9 @@ import { getShopStatus } from "@/app/lib/shopHours";
 import { SLOT_NAMES, shopSlots, type Shop } from "@/app/lib/shops";
 
 /* ===== ตั้งค่าร้าน (ใช้ในหน้า Dispatch > บริการ) =====
-   ชื่อร้าน, เปิด/ปิดร้าน, เวลาทำการ, ช่วงเวลารอบเช้า/บ่าย, เวลาปิดรับรูปตะกร้า */
+   ชื่อร้าน, เปิด/ปิดร้าน, เวลาทำการ, ช่วงเวลารอบเช้า/บ่าย (ลูกค้าส่งรูปตะกร้าได้ถึงเวลารอบเริ่ม) */
 
 const hhmm = (t: string) => String(t).slice(0, 5);
-const minus = (t: string, min: number) => {
-  const [h, m] = hhmm(t).split(":").map(Number);
-  const x = (((h * 60 + m - min) % 1440) + 1440) % 1440;
-  return `${String(Math.floor(x / 60)).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`;
-};
 
 type Props = { shop: Shop; onSaved: (s: Shop) => void };
 
@@ -156,26 +151,13 @@ export default function ShopSettingsEditor({ shop, onSaved }: Props) {
             );
           })}
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs text-slate-500 space-y-1">
-            <span>ปิดรับรูปตะกร้าก่อนรอบเริ่ม (นาที)</span>
-            <input
-              type="number"
-              min={0}
-              max={240}
-              value={form.photo_cutoff_minutes}
-              onChange={(e) => set("photo_cutoff_minutes", Number(e.target.value))}
-              className={input}
-            />
-          </label>
-        </div>
         <div className="text-xs text-slate-600 space-y-0.5">
           <p>
             ลูกค้าสั่งได้ <b>{preview.openLabel}–{preview.lastOrderLabel} น.</b>
           </p>
           {shopSlots(form).map((x) => (
             <p key={x.slot}>
-              {x.label} น. · ส่งรูปได้ถึง <b>{minus(x.start, Number(form.photo_cutoff_minutes) || 0)} น.</b>
+              {x.label} น. · ลูกค้าส่งรูปตะกร้าได้ถึง <b>{x.start} น.</b>
             </p>
           ))}
         </div>

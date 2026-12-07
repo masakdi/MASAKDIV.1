@@ -16,7 +16,7 @@ import {
 // 2026-12-06 เป็นวันอาทิตย์
 const NOON_SUN = new Date("2026-12-06T05:00:00Z"); // 12:00 อา. 6 ธ.ค. (ไทย)
 const AFTER_MIDNIGHT_MON = new Date("2026-12-06T18:30:00Z"); // 01:30 จ. 7 ธ.ค. (ไทย)
-const shop = { pickup_time: "10:00", photo_cutoff_minutes: 30 };
+const shop = { pickup_time: "10:00" };
 
 test("bangkokToday ใช้วันที่ไทย", () => {
   assert.equal(bangkokToday(AFTER_MIDNIGHT_MON), "2026-12-07");
@@ -41,19 +41,18 @@ test("bookableDates: Gold เลือกได้ทุกวัน พรุ�
   assert.equal(d[0].dayOfWeek, 1);
 });
 
-test("photoWindow: เปิด 00:00 ของวันรับ ปิดก่อนเวลารับ 30 นาที", () => {
-  const w = photoWindow("2026-12-07", shop, new Date("2026-12-06T16:59:00Z"));
-  assert.equal(w.opensAt.toISOString(), "2026-12-06T17:00:00.000Z");
-  assert.equal(w.closesAt.toISOString(), "2026-12-07T02:30:00.000Z");
-  assert.equal(w.state, "before");
-  assert.equal(photoWindow("2026-12-07", shop, new Date("2026-12-06T17:00:00Z")).state, "open");
-  assert.equal(photoWindow("2026-12-07", shop, new Date("2026-12-07T02:29:00Z")).state, "open");
-  assert.equal(photoWindow("2026-12-07", shop, new Date("2026-12-07T02:30:00Z")).state, "closed");
+test("photoWindow: ส่งได้ทันทีหลังสั่ง (ไม่ต้องรอวันรับ) ปิดตอนรอบเริ่ม", () => {
+  const w = photoWindow("2026-12-07", shop, new Date("2026-12-06T16:59:00Z")); // 23:59 คืนก่อนวันรับ
+  assert.equal(w.closesAt.toISOString(), "2026-12-07T03:00:00.000Z"); // 10:00 ไทย
+  assert.equal(w.state, "open");
+  assert.equal(photoWindow("2026-12-07", shop, new Date("2026-12-01T05:00:00Z")).state, "open"); // สั่งล่วงหน้าหลายวัน
+  assert.equal(photoWindow("2026-12-07", shop, new Date("2026-12-07T02:59:00Z")).state, "open"); // 09:59
+  assert.equal(photoWindow("2026-12-07", shop, new Date("2026-12-07T03:00:00Z")).state, "closed"); // 10:00
 });
 
 test("photoWindow: เวลาแบบ Postgres HH:MM:SS ได้ผลเหมือนกัน", () => {
-  const w = photoWindow("2026-12-07", { pickup_time: "10:00:00", photo_cutoff_minutes: 30 });
-  assert.equal(w.closesAt.toISOString(), "2026-12-07T02:30:00.000Z");
+  const w = photoWindow("2026-12-07", { pickup_time: "10:00:00" });
+  assert.equal(w.closesAt.toISOString(), "2026-12-07T03:00:00.000Z");
 });
 
 test("pickRestorableShop", () => {
@@ -75,7 +74,6 @@ test("validateShopSettings", () => {
     close_time: "15:00:00", // รูปแบบจาก Postgres ก็รับได้
     cutoff_minutes: 0,
     pickup_time: "10:00",
-    photo_cutoff_minutes: 30,
     morning_enabled: true,
     morning_start: "09:00",
     morning_end: "12:00",
@@ -89,22 +87,19 @@ test("validateShopSettings", () => {
   assert.equal(validateShopSettings({ ...ok, open_time: "25:00" }).ok, false);
   assert.equal(validateShopSettings({ ...ok, close_time: "10:00" }).ok, false); // เปิด = ปิด
   assert.equal(validateShopSettings({ ...ok, cutoff_minutes: 181 }).ok, false);
-  assert.equal(validateShopSettings({ ...ok, photo_cutoff_minutes: 241 }).ok, false);
   assert.equal(validateShopSettings({ ...ok, name: "" }).ok, false);
   assert.equal(validateShopSettings({ ...ok, name: "ก".repeat(51) }).ok, false);
   assert.equal(validateShopSettings({ ...ok, pickup_time: "9:00" }).ok, false);
   assert.equal(validateShopSettings(null).ok, false);
 });
 
-test("isMissingBasketPhoto: ป้ายเตือนออเดอร์รอบที่ถึงวันรับแล้วแต่ยังไม่มีรูป", () => {
-  const today = "2026-12-07";
-  const o = { order_type: "booking", status: "accepted", scheduled_date: "2026-12-07", addons: {} };
-  assert.equal(isMissingBasketPhoto(o, today), true);
-  assert.equal(isMissingBasketPhoto({ ...o, scheduled_date: "2026-12-06" }, today), true);
-  assert.equal(isMissingBasketPhoto({ ...o, scheduled_date: "2026-12-08" }, today), false);
-  assert.equal(isMissingBasketPhoto({ ...o, addons: { basket_photo_url: "https://x/a.jpg" } }, today), false);
-  assert.equal(isMissingBasketPhoto({ ...o, status: "cancelled" }, today), false);
-  assert.equal(isMissingBasketPhoto({ ...o, order_type: "normal" }, today), false);
+test("isMissingBasketPhoto: ป้ายเตือนขึ้นทันทีที่ออเดอร์รอบยังไม่มีรูป (ไม่ต้องรอถึงวันรับ)", () => {
+  const o = { order_type: "booking", status: "accepted", scheduled_date: "2026-12-20", addons: {} }; // นัดรับอีกหลายวัน
+  assert.equal(isMissingBasketPhoto(o), true);
+  assert.equal(isMissingBasketPhoto({ ...o, status: "pending" }), true);
+  assert.equal(isMissingBasketPhoto({ ...o, addons: { basket_photo_url: "https://x/a.jpg" } }), false);
+  assert.equal(isMissingBasketPhoto({ ...o, status: "cancelled" }), false);
+  assert.equal(isMissingBasketPhoto({ ...o, order_type: "normal" }), false);
 });
 
 test("restoreStep: draft ที่ไม่มีร้านใช้ได้ ต้องกลับไปขั้นที่ 1 (กันหน้าว่าง)", () => {
@@ -118,7 +113,6 @@ test("restoreStep: draft ที่ไม่มีร้านใช้ได้ 
 /* ===== รอบเช้า / รอบบ่าย ===== */
 const slotShop = {
   pickup_time: "10:00",
-  photo_cutoff_minutes: 30,
   morning_enabled: true,
   morning_start: "09:00:00",
   morning_end: "12:00:00",
@@ -136,16 +130,16 @@ test("shopSlots: คืนเฉพาะรอบที่เปิด เว�
   assert.equal(slotLabel(slotShop, "afternoon"), "รอบบ่าย 13:00–17:00");
 });
 
-test("photoWindow: ปิดรับรูปก่อนรอบที่เลือกเริ่ม, ออเดอร์เก่าไม่มีรอบใช้ pickup_time", () => {
-  assert.equal(photoWindow("2026-12-07", slotShop, undefined, "morning").closesAt.toISOString(), "2026-12-07T01:30:00.000Z");
-  assert.equal(photoWindow("2026-12-07", slotShop, undefined, "afternoon").closesAt.toISOString(), "2026-12-07T05:30:00.000Z");
-  assert.equal(photoWindow("2026-12-07", slotShop, undefined, null).closesAt.toISOString(), "2026-12-07T02:30:00.000Z");
+test("photoWindow: ปิดรับรูปตอนรอบที่เลือกเริ่ม, ออเดอร์เก่าไม่มีรอบใช้ pickup_time", () => {
+  assert.equal(photoWindow("2026-12-07", slotShop, undefined, "morning").closesAt.toISOString(), "2026-12-07T02:00:00.000Z");
+  assert.equal(photoWindow("2026-12-07", slotShop, undefined, "afternoon").closesAt.toISOString(), "2026-12-07T06:00:00.000Z");
+  assert.equal(photoWindow("2026-12-07", slotShop, undefined, null).closesAt.toISOString(), "2026-12-07T03:00:00.000Z");
 });
 
 test("validateShopSettings: ตรวจเวลารอบเช้า/บ่าย", () => {
   const ok = {
     id: "sut", name: "มทส.", active: true, open_time: "09:00", close_time: "20:00", cutoff_minutes: 0,
-    pickup_time: "10:00", photo_cutoff_minutes: 30,
+    pickup_time: "10:00",
     morning_enabled: true, morning_start: "09:00", morning_end: "12:00",
     afternoon_enabled: true, afternoon_start: "13:00", afternoon_end: "17:00",
   };

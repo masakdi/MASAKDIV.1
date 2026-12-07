@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { supa } from "@/app/lib/supabaseClient";
 import { beddingSupplies, describeBedding, isBeddingOrder } from "@/app/lib/bedding";
 import ShopSettingsEditor from "@/app/components/ShopSettingsEditor";
-import { bangkokToday, isMissingBasketPhoto, slotLabel, type PickupSlot, type Shop } from "@/app/lib/shops";
+import { isMissingBasketPhoto, slotLabel, type PickupSlot, type Shop } from "@/app/lib/shops";
 import { sizeOpenBlocker } from "@/app/lib/pricing";
 import {
   Clipboard, Check, X, Phone, MapPin, User, ArrowLeft,
@@ -1515,7 +1515,7 @@ ${basketPhotoUrl ? `🖼️ รูปตะกร้าผ้า: ${basketPhotoU
                             <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-slate-100 text-slate-600 ml-1">
                                 🏪 {shopName(o.shop_id)}
                             </span>
-                            {isMissingBasketPhoto(o, bangkokToday()) && (
+                            {isMissingBasketPhoto(o) && (
                                 <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-500 text-white ml-1">
                                     ยังไม่ส่งรูปตะกร้า
                                 </span>

@@ -8,7 +8,7 @@ import { BUCKET_BASKETS, publicBucketPrefix } from "@/app/lib/buckets";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/* ===== API: ลูกค้าส่งรูปตะกร้าของออเดอร์จองรอบ (ตั้งแต่ 00:00 วันรับ ถึงก่อนเวลารับ) ===== */
+/* ===== API: ลูกค้าส่งรูปตะกร้าของออเดอร์จองรอบ (ส่งได้ทันทีหลังสั่ง ถึงก่อนรอบเริ่ม) ===== */
 export async function POST(req: Request) {
   try {
     const supa = createClient(

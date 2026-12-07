@@ -26,6 +26,7 @@ import {
   type ShopWithStatus,
 } from "./lib/shops";
 import BeddingForm from "./components/BeddingForm";
+import BasketDropNotice from "./components/BasketDropNotice";
 import {
   EMPTY_BEDDING,
   describeBedding,
@@ -267,7 +268,7 @@ export default function HomePage() {
   const formLocked = shopClosed || !shopId;
   const lockedCls = formLocked ? LOCKED : "";
   const chosenSlotLabel = shop && pickupSlot ? slotLabel(shop, pickupSlot) : "";
-  // จองรอบ: แนบแค่สลิป รูปตะกร้าส่งทีหลังในวันรับผ้า
+  // จองรอบ: บังคับแค่สลิป รูปตะกร้าแนบตอนสั่งหรือส่งทีหลังในหน้าประวัติออเดอร์ก็ได้
   // ปุ่ม "สั่งเลย" ใช้กติกาเดียวกับ server (ร้าน/เวลา/วันรอบ/ขนาดที่รับ/รูป/สลิป)
   // กัน draft ที่ restore มาข้ามขั้น แล้วลูกค้าโอนเงินก่อนค่อยโดนปฏิเสธ
   const submitBlocker = useMemo(
@@ -283,7 +284,7 @@ export default function HomePage() {
         hasBedding,
         baskets,
         basePrices: basePrices ?? [],
-        basketPhotoUrl: basketPhoto ? "pending-upload" : null, // จองรอบไม่ต้องมี (ส่งทีหลัง)
+        basketPhotoUrl: basketPhoto ? "pending-upload" : null, // จองรอบไม่บังคับ (ส่งทีหลังได้)
         now: new Date(clock),
         hasSlip: !!slip,
       }),
@@ -749,11 +750,10 @@ export default function HomePage() {
         }
       }
 
-      // จองรอบ: ไม่อัปโหลดรูปตะกร้าตอนสั่ง (ลูกค้าส่งทีหลังในหน้าประวัติออเดอร์)
-      const needBasketPhoto = orderType !== "booking";
+      // สั่งด่วนมีรูปแน่นอน (submitBlocker บังคับ) · จองรอบไม่แนบ = ส่งทีหลังในหน้าประวัติออเดอร์
       const [slipUrl, basketUrl] = await Promise.all([
         uploadToBucket(BUCKET_SLIPS, slip!),
-        needBasketPhoto ? uploadToBucket(BUCKET_BASKETS, basketPhoto!) : Promise.resolve(null),
+        basketPhoto ? uploadToBucket(BUCKET_BASKETS, basketPhoto) : Promise.resolve(null),
       ]);
       const uid = sessionStorage.getItem("user_id");
       const totals = step3Summary!;
@@ -2058,7 +2058,7 @@ export default function HomePage() {
                   {/* Evidence Uploads */}
                   <div className="space-y-4">
                     <h3 className="text-sm font-bold text-zinc-800 uppercase tracking-wider px-1">
-                      {orderType === "booking" ? "หลักฐานการชำระเงิน" : "หลักฐานการชำระเงินและรูปผ้า"}
+                      หลักฐานการชำระเงินและรูปผ้า
                     </h3>
                     <div className="grid grid-cols-2 gap-4">
                       <div className="space-y-2">
@@ -2126,20 +2126,6 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      {orderType === "booking" ? (
-                        // จองรอบ: รูปตะกร้าส่งทีหลังในวันรับผ้า
-                        <div className="aspect-square rounded-3xl border border-blue-100 bg-blue-50/70 p-4 flex flex-col justify-center gap-2">
-                          <CalendarClock className="w-7 h-7 text-[color:var(--tint)]" />
-                          <p className="text-[11px] leading-relaxed text-slate-600">
-                            ส่งรูปตะกร้าผ้าได้ที่หน้า <b>&quot;ประวัติออเดอร์&quot;</b> ตั้งแต่ 00:00 ของ
-                            {scheduledDate ? thaiLongDate(scheduledDate) : "วันรับผ้า"} ถึง{" "}
-                            {shop && scheduledDate
-                              ? thaiTime(photoWindow(scheduledDate, shop, undefined, pickupSlot || null).closesAt)
-                              : ""}{" "}
-                            น.
-                          </p>
-                        </div>
-                      ) : (
                       <div className="space-y-2">
                         <label
                           className={`aspect-square rounded-3xl border-2 border-dashed flex flex-col items-center justify-center cursor-pointer transition-all overflow-hidden relative group ${basketPhoto ? "border-emerald-500 bg-emerald-50" : "border-zinc-200 bg-white hover:border-[color:var(--tint)]"}`}
@@ -2165,9 +2151,15 @@ export default function HomePage() {
                               <span className="text-[11px] font-bold text-zinc-600 block">
                                 รูปถุง/ตะกร้า
                               </span>
-                              <span className="text-[9px] text-rose-500 font-bold leading-none mt-1 inline-block">
-                                * จำเป็น
-                              </span>
+                              {orderType === "booking" ? (
+                                <span className="text-[9px] text-slate-500 font-bold leading-none mt-1 inline-block">
+                                  ไม่บังคับ · ส่งทีหลังได้
+                                </span>
+                              ) : (
+                                <span className="text-[9px] text-rose-500 font-bold leading-none mt-1 inline-block">
+                                  * จำเป็น
+                                </span>
+                              )}
                             </div>
                           )}
                           <input
@@ -2204,8 +2196,21 @@ export default function HomePage() {
                           </button>
                         </div>
                       </div>
-                      )}
                     </div>
+
+                    {/* จองรอบ: ถ่ายรูปส่งได้เลย แต่เตือนให้วางผ้าใกล้เวลารับ (ผ้าหายระหว่างวางรอไม่ใช่ความรับผิดชอบของร้าน) */}
+                    {orderType === "booking" && (
+                      <div className="space-y-2">
+                        <BasketDropNotice />
+                        {!basketPhoto && shop && scheduledDate && (
+                          <p className="px-1 text-[11px] leading-relaxed text-slate-500">
+                            ยังไม่สะดวกถ่ายตอนนี้ ส่งทีหลังได้ที่หน้า <b>&quot;ประวัติออเดอร์&quot;</b> ถึง{" "}
+                            {thaiTime(photoWindow(scheduledDate, shop, undefined, pickupSlot || null).closesAt)} น.
+                            ของวันรับผ้า
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
 

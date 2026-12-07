@@ -19,7 +19,6 @@ const sut: Shop = {
   close_time: "20:00",
   cutoff_minutes: 0,
   pickup_time: "10:00",
-  photo_cutoff_minutes: 30,
   sort_order: 1,
   morning_enabled: true,
   morning_start: "09:00",
@@ -111,7 +110,7 @@ const IN = new Date("2026-12-07T01:00:00Z"); // 08:00 จ. (ไทย)
 const photoBase: PhotoUploadInput = {
   order: { customer_id: "u1", order_type: "booking", status: "accepted", scheduled_date: "2026-12-07" },
   userId: "u1",
-  shop: { pickup_time: "10:00", photo_cutoff_minutes: 30 },
+  shop: { pickup_time: "10:00" },
   photoUrl: PREFIX + "a.jpg",
   allowedPrefix: PREFIX,
   now: IN,
@@ -142,14 +141,17 @@ test("ส่งรูป: URL ต้องมาจาก bucket ตะกร้
   assert.deepEqual(pick(photo({ photoUrl: "https://evil.com/a.jpg" })), { status: 400, error: "invalid_photo_url" });
 });
 
-test("ส่งรูป: นอกช่วงเวลา (ก่อน 00:00 วันรับ / ตั้งแต่ 09:30)", () => {
-  const before = photo({ now: new Date("2026-12-06T16:00:00Z") });
-  assert.deepEqual(pick(before), { status: 400, error: "photo_window_closed" });
-  assert.match(before!.message, /09:30/);
-  assert.deepEqual(pick(photo({ now: new Date("2026-12-07T02:30:00Z") })), {
-    status: 400,
-    error: "photo_window_closed",
-  });
+test("ส่งรูป: ส่งได้ก่อนวันรับ (ไม่ต้องรอ 00:00)", () => {
+  assert.equal(photo({ now: new Date("2026-12-06T16:00:00Z") }), null); // 23:00 คืนก่อนวันรับ
+  assert.equal(photo({ now: new Date("2026-12-03T05:00:00Z") }), null); // ล่วงหน้าหลายวัน
+});
+
+test("ส่งรูป: ส่ง/เปลี่ยนได้ถึงก่อนรอบเริ่ม ตั้งแต่ 10:00 ของวันรับ → ปิดรับ", () => {
+  assert.equal(photo({ now: new Date("2026-12-07T02:59:00Z") }), null); // 09:59
+  const late = photo({ now: new Date("2026-12-07T03:00:00Z") }); // 10:00
+  assert.deepEqual(pick(late), { status: 400, error: "photo_window_closed" });
+  assert.match(late!.message, /10:00/);
+  assert.doesNotMatch(late!.message, /00:00/);
 });
 
 test("ส่งรูป: URL ที่ใช้ .. ย้อนออกนอก bucket ตะกร้า → ปฏิเสธ", () => {
@@ -188,9 +190,9 @@ test("จองรอบต้องเลือกรอบที่ร้า�
   assert.equal(run({ pickupSlot: null }), null);
 });
 
-test("ส่งรูป: ออเดอร์รอบบ่ายส่งได้ถึง 12:30", () => {
+test("ส่งรูป: ออเดอร์รอบบ่ายส่งได้ถึงก่อน 13:00", () => {
   const afternoon = { ...photoBase.order!, pickup_slot: "afternoon" };
   const shop = { ...photoBase.shop!, afternoon_start: "13:00", morning_start: "09:00" };
-  assert.equal(photo({ order: afternoon, shop, now: new Date("2026-12-07T05:00:00Z") }), null); // 12:00 ไทย
-  assert.equal(photo({ order: afternoon, shop, now: new Date("2026-12-07T05:30:00Z") })?.error, "photo_window_closed");
+  assert.equal(photo({ order: afternoon, shop, now: new Date("2026-12-07T05:59:00Z") }), null); // 12:59 ไทย
+  assert.equal(photo({ order: afternoon, shop, now: new Date("2026-12-07T06:00:00Z") })?.error, "photo_window_closed");
 });

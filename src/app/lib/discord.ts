@@ -92,7 +92,7 @@ export async function sendDiscordNotification(type: string, data: any) {
 
         if (slipUrl) embed.fields.push({ name: "📄 สลิปโอนเงิน", value: `[คลิกดูสลิป](${slipUrl})`, inline: true });
         if (basketPhotoUrl) embed.fields.push({ name: "🖼️ รูปตะกร้าผ้า", value: `[คลิกดูรูปตะกร้า](${basketPhotoUrl})`, inline: true });
-        else if (isBooking) embed.fields.push({ name: "🖼️ รูปตะกร้าผ้า", value: "ลูกค้าจะส่งในวันรับผ้า", inline: true });
+        else if (isBooking) embed.fields.push({ name: "🖼️ รูปตะกร้าผ้า", value: "ลูกค้าจะส่งทีหลัง (ก่อนรอบรับ)", inline: true });
         if (data.note) embed.fields.push({ name: "📝 หมายเหตุ", value: data.note, inline: false });
         break;
 

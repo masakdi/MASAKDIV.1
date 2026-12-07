@@ -11,7 +11,6 @@ export type Shop = {
   close_time: string;
   cutoff_minutes: number; // ปิดรับออเดอร์ก่อนเวลาปิดกี่นาที
   pickup_time: string; // (เดิม) เวลารับเดียว — ใช้กับออเดอร์จองเก่าที่ยังไม่มีรอบเท่านั้น
-  photo_cutoff_minutes: number; // ปิดรับรูปตะกร้าก่อนรอบเริ่มกี่นาที
   // รอบเช้า / รอบบ่าย (ใช้กับทุกวันรอบของร้าน)
   morning_enabled: boolean;
   morning_start: string;
@@ -66,7 +65,7 @@ export function bookableDates(activeDays: number[], isGold: boolean, now: Date =
   }).filter((d) => isGold || activeDays.includes(d.dayOfWeek));
 }
 
-export type PhotoWindow = { opensAt: Date; closesAt: Date; state: "before" | "open" | "closed" };
+export type PhotoWindow = { closesAt: Date; state: "open" | "closed" };
 
 /* วันที่ไทย + เวลา "HH:MM[:SS]" → Date (UTC) */
 const bangkokDateTime = (iso: string, time: string) => {
@@ -74,10 +73,11 @@ const bangkokDateTime = (iso: string, time: string) => {
   return new Date(isoToUtcMidnight(iso) + ((h || 0) - BANGKOK_OFFSET_H) * 3_600_000 + (m || 0) * 60_000);
 };
 
-export type PhotoWindowShop = Pick<Shop, "pickup_time" | "photo_cutoff_minutes"> &
+export type PhotoWindowShop = Pick<Shop, "pickup_time"> &
   Partial<Pick<Shop, "morning_start" | "afternoon_start">>;
 
-/* ส่งรูปตะกร้าได้ตั้งแต่ 00:00 ของวันรับ ถึงก่อนรอบที่เลือกเริ่ม photo_cutoff_minutes นาที
+/* ส่ง/เปลี่ยนรูปตะกร้าได้ทันทีหลังสั่ง จนถึงเวลาที่รอบที่เลือกเริ่ม
+   ปิดตอนรอบเริ่ม เพราะระบบไม่มีสถานะ "ไรเดอร์รับผ้าแล้ว" — กันลูกค้าเปลี่ยนรูปหลังไรเดอร์รับผ้าไป
    ออเดอร์จองเก่าที่ยังไม่มีรอบ → ใช้ pickup_time เดิม */
 export function photoWindow(
   scheduledDate: string,
@@ -86,13 +86,8 @@ export function photoWindow(
   slot: PickupSlot | null = null,
 ): PhotoWindow {
   const start = (slot && shop[`${slot}_start`]) || shop.pickup_time;
-  const opensAt = bangkokDateTime(scheduledDate, "00:00");
-  const closesAt = new Date(
-    bangkokDateTime(scheduledDate, start).getTime() - Number(shop.photo_cutoff_minutes || 0) * 60_000,
-  );
-  const t = now.getTime();
-  const state = t < opensAt.getTime() ? "before" : t < closesAt.getTime() ? "open" : "closed";
-  return { opensAt, closesAt, state };
+  const closesAt = bangkokDateTime(scheduledDate, start);
+  return { closesAt, state: now.getTime() < closesAt.getTime() ? "open" : "closed" };
 }
 
 /* ร้านจาก draft ใช้ต่อได้เฉพาะเมื่อยังเปิดอยู่ ไม่งั้นให้ลูกค้าเลือกใหม่ */
@@ -136,7 +131,6 @@ export function validateShopSettings(body: unknown): { ok: true; value: ShopSett
     return { ok: false, error: "รูปแบบเวลาไม่ถูกต้อง (HH:MM)" };
   if (open_time === close_time) return { ok: false, error: "เวลาเปิดและปิดต้องไม่เท่ากัน" };
   if (!intIn(b.cutoff_minutes, 0, 180)) return { ok: false, error: "ปิดรับก่อนเวลาปิดได้ 0-180 นาที" };
-  if (!intIn(b.photo_cutoff_minutes, 0, 240)) return { ok: false, error: "ปิดรับรูปก่อนเวลารับได้ 0-240 นาที" };
 
   // รอบเช้า / รอบบ่าย
   const slot = {
@@ -167,23 +161,20 @@ export function validateShopSettings(body: unknown): { ok: true; value: ShopSett
       close_time,
       cutoff_minutes: Number(b.cutoff_minutes),
       pickup_time,
-      photo_cutoff_minutes: Number(b.photo_cutoff_minutes),
       ...slot,
     },
   };
 }
 
-/* ป้ายแดงหน้าแอดมิน: ออเดอร์จองรอบที่ถึงวันรับ (หรือเลยมาแล้ว) แต่ลูกค้ายังไม่ส่งรูปตะกร้า */
-export function isMissingBasketPhoto(
-  o: { order_type?: string | null; status?: string | null; scheduled_date?: string | null; addons?: any },
-  today: string,
-): boolean {
+/* ป้ายแดงหน้าแอดมิน: ออเดอร์จองรอบที่ลูกค้ายังไม่ส่งรูปตะกร้า
+   ขึ้นตั้งแต่สั่ง (ลูกค้าส่งรูปได้ทันทีหลังสั่ง ไม่ต้องรอถึงวันรับ) */
+export function isMissingBasketPhoto(o: {
+  order_type?: string | null;
+  status?: string | null;
+  addons?: any;
+}): boolean {
   return (
-    o.order_type === "booking" &&
-    ["pending", "accepted"].includes(o.status || "") &&
-    !!o.scheduled_date &&
-    o.scheduled_date <= today &&
-    !o.addons?.basket_photo_url
+    o.order_type === "booking" && ["pending", "accepted"].includes(o.status || "") && !o.addons?.basket_photo_url
   );
 }
 

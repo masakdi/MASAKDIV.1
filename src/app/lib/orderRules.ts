@@ -50,7 +50,7 @@ export function checkOrderRules(i: OrderRuleInput): RuleError | null {
       return fail(400, "service_not_offered", "ร้านนี้ไม่รับขนาดหรือบริการที่เลือก กรุณาเลือกใหม่");
   }
 
-  // จองรอบส่งรูปตะกร้าทีหลังในวันรับผ้า สั่งด่วนต้องแนบตอนสั่ง
+  // จองรอบแนบรูปตอนสั่งหรือส่งทีหลังก็ได้ สั่งด่วนต้องแนบตอนสั่ง
   if (i.orderType === "normal" && !i.basketPhotoUrl)
     return fail(400, "missing_basket_photo", "กรุณาแนบรูปตะกร้าผ้า");
 
@@ -100,11 +100,7 @@ export function checkBasketPhotoUpload(i: PhotoUploadInput): RuleError | null {
   const slot = order.pickup_slot === "morning" || order.pickup_slot === "afternoon" ? order.pickup_slot : null;
   const w = photoWindow(order.scheduled_date, i.shop, i.now, slot);
   if (w.state !== "open")
-    return fail(
-      400,
-      "photo_window_closed",
-      `ส่งรูปตะกร้าได้ตั้งแต่ 00:00 ถึง ${thaiTime(w.closesAt)} น. ของวันรับผ้า`,
-    );
+    return fail(400, "photo_window_closed", `หมดเวลาส่งรูปตะกร้า (ส่งได้ถึง ${thaiTime(w.closesAt)} น. ของวันรับผ้า)`);
   return null;
 }
 

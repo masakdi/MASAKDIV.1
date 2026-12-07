@@ -32,7 +32,7 @@ export async function POST(req: Request) {
         scheduled_date,
         pickup_slot,
         shop_id,
-        shop:shops ( name, pickup_time, photo_cutoff_minutes, morning_enabled, morning_start, morning_end, afternoon_enabled, afternoon_start, afternoon_end )
+        shop:shops ( name, pickup_time, morning_enabled, morning_start, morning_end, afternoon_enabled, afternoon_start, afternoon_end )
       `)
       .eq("customer_id", user_id)
       .order("created_at", { ascending: false })
